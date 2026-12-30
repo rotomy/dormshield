@@ -64,6 +64,65 @@ class TestCli(unittest.TestCase):
         self.assertIn("Available topics:", err)
         self.assertIn("telnet", err)
 
+    def test_demo_scenarios(self):
+        for scenario in ("dorm", "iot", "locked"):
+            code, out, _ = run_cli(["scan", "--demo", scenario])
+            self.assertEqual(code, 0, scenario)
+            self.assertIn("Overall posture:", out)
+        code, out, _ = run_cli(["scan", "--demo", "locked"])
+        self.assertIn("Looking quiet", out)
+
+    def test_save_verify_diff_round_trip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            saved = os.path.join(tmp, "before.json")
+            code, out, _ = run_cli(["scan", "--demo", "dorm",
+                                    "--save", saved])
+            self.assertEqual(code, 0)
+            self.assertIn("saved", out)
+            self.assertTrue(os.path.exists(saved))
+            code, out, _ = run_cli(["verify", saved, "--demo", "locked"])
+            self.assertEqual(code, 0)
+            self.assertIn("6 fixed", out)
+            code, out, _ = run_cli(["scan", "--demo", "locked",
+                                    "--diff", saved])
+            self.assertEqual(code, 0)
+            self.assertIn("2 fixes -> 0 fixes", out)
+            code, out, _ = run_cli(["verify", saved, "--demo", "locked",
+                                    "--json"])
+            self.assertEqual(json.loads(out)["counts"]["fixed"], 6)
+
+    def test_verify_and_diff_reject_bad_files(self):
+        code, _, err = run_cli(["verify", "/nonexistent-xyz.json",
+                                "--demo"])
+        self.assertEqual(code, 2)
+        self.assertIn("Could not read", err)
+        with tempfile.TemporaryDirectory() as tmp:
+            bad = os.path.join(tmp, "bad.json")
+            with open(bad, "w") as fh:
+                fh.write("not a scan")
+            code, _, err = run_cli(["scan", "--demo", "--diff", bad])
+            self.assertEqual(code, 2)
+            self.assertIn("not valid JSON", err)
+
+    def test_community_demo_and_files(self):
+        code, out, _ = run_cli(["community", "--demo"])
+        self.assertEqual(code, 0)
+        self.assertIn("community summary", out)
+        self.assertIn("SAMPLE DATA", out)
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = []
+            for scenario in ("dorm", "locked"):
+                path = os.path.join(tmp, scenario + ".json")
+                run_cli(["scan", "--demo", scenario, "--save", path])
+                paths.append(path)
+            code, out, _ = run_cli(
+                ["community", "--labels", "Alex,Sam"] + paths)
+            self.assertEqual(code, 0)
+            self.assertIn("Alex", out)
+            code, _, err = run_cli(["community", paths[0]])
+            self.assertEqual(code, 2)
+            self.assertIn("at least two", err)
+
     def test_no_command_prints_help(self):
         code, out, _ = run_cli([])
         self.assertEqual(code, 0)

@@ -104,3 +104,47 @@ class TestJsonReport(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestPostureAndCaveats(unittest.TestCase):
+    def test_posture_wording(self):
+        from dormshield.report import posture_line
+        self.assertIn("Needs attention", posture_line(
+            {"fix": 2, "check": 0, "ok": 0, "info": 0}))
+        self.assertIn("Worth a look", posture_line(
+            {"fix": 0, "check": 1, "ok": 0, "info": 0}))
+        self.assertIn("Looking quiet", posture_line(
+            {"fix": 0, "check": 0, "ok": 3, "info": 1}))
+
+    def test_terminal_and_html_carry_posture_and_notes(self):
+        text = render_terminal(demo_scan("iot"))
+        self.assertIn("Overall posture: Needs attention", text)
+        self.assertIn("Confidence notes", text)
+        self.assertIn("'iot' sample scenario", text)
+        page = render_html(demo_scan("locked"))
+        self.assertIn("Overall posture: Looking quiet", page)
+        self.assertIn("Confidence notes", page)
+
+    def test_real_scan_caveats_for_guesses(self):
+        from dormshield.report import confidence_notes
+        result = ScanResult(
+            listeners=[],
+            network=NetworkInfo(
+                own_ip="192.168.1.42", subnet="192.168.1.0/24",
+                subnet_is_guess=True, gateway="192.168.1.1",
+                gateway_source="guess", gateway_open_ports=[],
+                dns_servers=[], dns_works=None),
+            findings=[Finding("ok", "All quiet", "Nothing.")],
+            demo=False, method="probed common ports on 127.0.0.1 only",
+            platform="Darwin")
+        notes = " ".join(confidence_notes(result))
+        self.assertIn("may be missed", notes)
+        self.assertIn("best-effort guess", notes)
+        self.assertIn("macOS", notes)
+
+    def test_json_carries_posture_notes_keys(self):
+        data = json.loads(render_json(demo_scan()))
+        self.assertIn("Needs attention", data["posture"])
+        self.assertTrue(data["confidence_notes"])
+        self.assertTrue(all(f["key"] for f in data["findings"]))
+        self.assertEqual(data["network"]["dns_comparison"], "agree")

@@ -372,3 +372,90 @@ class TestProcHardening(unittest.TestCase):
             "   5: 00000000:0017 00000000:0000 0A 0 0 0 0 0 111 1 0 0 0\n"
         )
         self.assertEqual([lst.port for lst in parse_proc_net_tcp(text)], [23])
+
+
+class TestDnsSecondSignal(unittest.TestCase):
+    def _packet(self, answers, questions=1):
+        import struct as _struct
+        header = _struct.pack(">HHHHHH", 0xD05E, 0x8180, questions,
+                              len(answers), 0, 0)
+        body = b""
+        for _ in range(questions):
+            body += b"\x07example\x03com\x00" + _struct.pack(">HH", 1, 1)
+        for answer in answers:
+            # Compressed name pointer back to the question.
+            body += b"\xc0\x0c" + _struct.pack(">HHIH", 1, 1, 300, 4)
+            body += bytes(int(part) for part in answer.split("."))
+        return header + body
+
+    def test_parse_answers_with_compression(self):
+        from dormshield.checks import parse_dns_answers
+        packet = self._packet(["93.184.216.34", "93.184.216.35"])
+        self.assertEqual(parse_dns_answers(packet),
+                         ["93.184.216.34", "93.184.216.35"])
+
+    def test_parse_answers_malformed(self):
+        from dormshield.checks import parse_dns_answers
+        self.assertIsNone(parse_dns_answers(b""))
+        self.assertIsNone(parse_dns_answers(b"\x00" * 11))
+        self.assertIsNone(parse_dns_answers(self._packet([])[:20]))
+        # Pointer loop must not hang or crash.
+        import struct as _struct
+        loop = _struct.pack(">HHHHHH", 1, 0x8180, 0, 1, 0, 0) + \
+            b"\xc0\x0c" + _struct.pack(">HHIH", 1, 1, 0, 4) + b"\x01\x02\x03\x04"
+        self.assertIsNone(parse_dns_answers(loop))
+
+    def test_compare_answers(self):
+        from dormshield.checks import compare_dns_answers
+        self.assertEqual(compare_dns_answers(["1.2.3.4"], ["1.2.3.4",
+                                                            "5.6.7.8"]),
+                         "agree")
+        self.assertEqual(compare_dns_answers(["1.2.3.4"], ["5.6.7.8"]),
+                         "differ")
+        self.assertEqual(compare_dns_answers(None, ["5.6.7.8"]),
+                         "unavailable")
+        self.assertEqual(compare_dns_answers([], []), "unavailable")
+
+    def test_collect_network_second_signal_with_fake_query(self):
+        from dormshield.checks import collect_network
+        answers = {"192.168.1.1": ["93.184.216.34"],
+                   "1.1.1.1": ["93.184.216.34"]}
+        with tempfile.TemporaryDirectory() as tmp:
+            resolv = os.path.join(tmp, "resolv.conf")
+            with open(resolv, "w") as fh:
+                fh.write("nameserver 192.168.1.1\n")
+            net = collect_network(proc_dir=tmp, resolv_conf=resolv,
+                                  dns_query=lambda server: answers[server])
+        self.assertTrue(net.dns_works)
+        self.assertEqual(net.dns_comparison, "agree")
+        self.assertEqual(net.dns_public_server, "1.1.1.1")
+
+    def test_differing_dns_is_hedged_check(self):
+        findings = build_findings([], quiet_network(
+            dns_comparison="differ", dns_public_server="1.1.1.1"))
+        differ = [f for f in findings if "differ" in f.title]
+        self.assertEqual(len(differ), 1)
+        self.assertEqual(differ[0].severity, "check")
+        self.assertIn("CDN", differ[0].explanation)
+        self.assertEqual(differ[0].key, "dns:comparison")
+
+
+class TestDemoScenarios(unittest.TestCase):
+    def test_three_scenarios_distinct_postures(self):
+        from dormshield.demo import DEMO_SCENARIOS
+        self.assertEqual(sorted(DEMO_SCENARIOS),
+                         ["dorm", "iot", "locked"])
+        dorm = summarize(demo_scan("dorm").findings)
+        iot = summarize(demo_scan("iot").findings)
+        locked = summarize(demo_scan("locked").findings)
+        self.assertEqual(dorm, {"fix": 2, "check": 4, "ok": 2, "info": 4})
+        self.assertGreater(iot["fix"], dorm["fix"])
+        self.assertEqual(locked["fix"], 0)
+        self.assertEqual(locked["check"], 0)
+        for scenario in DEMO_SCENARIOS:
+            self.assertTrue(demo_scan(scenario).demo)
+            self.assertEqual(demo_scan(scenario).scenario, scenario)
+
+    def test_unknown_scenario_rejected(self):
+        with self.assertRaises(ValueError):
+            demo_scan("spaceship")

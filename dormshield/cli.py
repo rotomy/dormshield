@@ -1,8 +1,10 @@
 """DormShield command-line interface.
 
-Two commands:
-  scan     audit your own computer, router, and DNS settings
-  explain  plain-English cards about common network topics
+Commands:
+  scan       audit your own computer, router, and DNS settings
+  verify     re-check only what a saved scan flagged
+  community  merge roommates' voluntary exports into a shared summary
+  explain    plain-English cards about common network topics
 
 DormShield only ever checks your own machine and your own gateway.
 It never scans other people's devices - that boundary is built into
@@ -10,15 +12,27 @@ the design, not a prompt you can click past.
 """
 
 import argparse
+import json
 import os
 import sys
 import textwrap
 
 from . import __version__
 from .checks import run_scan
-from .demo import demo_scan
+from .demo import DEMO_SCENARIOS, demo_scan
+from .history import (
+    community_summary,
+    diff_scans,
+    diff_to_dict,
+    load_scan_data,
+    render_community_text,
+    render_diff_text,
+    render_verify_text,
+    verify_scan,
+    verify_to_dict,
+)
 from .knowledge import TOPICS, lookup_topic
-from .report import render_html, render_json, render_terminal
+from .report import render_html, render_json, render_terminal, result_to_dict
 
 
 def build_parser():
@@ -34,7 +48,10 @@ def build_parser():
             "Examples:\n"
             "  python3 -m dormshield scan            audit this computer\n"
             "  python3 -m dormshield scan --demo     see a sample dorm scenario\n"
-            "  python3 -m dormshield scan --html report.html\n"
+            "  python3 -m dormshield scan --demo iot IoT-heavy apartment sample\n"
+            "  python3 -m dormshield scan --save before.json\n"
+            "  python3 -m dormshield verify before.json  re-check flagged items\n"
+            "  python3 -m dormshield community --demo    shared-dorm summary\n"
             "  python3 -m dormshield explain telnet  learn what Telnet is\n"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -55,9 +72,21 @@ def build_parser():
         ),
     )
     scan.add_argument(
-        "--demo", action="store_true",
-        help="run against a clearly-labelled SAMPLE dorm scenario instead "
-             "of this machine (great for seeing what findings look like)",
+        "--demo", nargs="?", const="dorm", default=None,
+        choices=sorted(DEMO_SCENARIOS), metavar="SCENARIO",
+        help="run against a clearly-labelled SAMPLE scenario instead of "
+             "this machine: dorm (default), iot (IoT-heavy apartment), "
+             "or locked (locked-down laptop)",
+    )
+    scan.add_argument(
+        "--save", metavar="PATH",
+        help="also save the machine-readable JSON export to PATH, for "
+             "verify / --diff / community later",
+    )
+    scan.add_argument(
+        "--diff", metavar="OLD.json",
+        help="compare this scan with a saved --json export and show "
+             "what changed (fixed, still flagged, newly flagged)",
     )
     scan.add_argument(
         "--html", metavar="PATH",
@@ -67,6 +96,45 @@ def build_parser():
         "--json", action="store_true",
         help="print machine-readable JSON instead of the text report",
     )
+
+    verify = sub.add_parser(
+        "verify",
+        help="re-check only the items a saved scan flagged",
+        description=(
+            "Run a fresh scan and report, for every item the saved scan "
+            "flagged FIX or CHECK, whether it is fixed, improved, or "
+            "still open. Save a scan first with: scan --save before.json"
+        ),
+    )
+    verify.add_argument("saved", metavar="SAVED.json",
+                        help="a saved DormShield --json export")
+    verify.add_argument(
+        "--demo", nargs="?", const="dorm", default=None,
+        choices=sorted(DEMO_SCENARIOS), metavar="SCENARIO",
+        help="verify against a SAMPLE scenario instead of this machine")
+    verify.add_argument("--json", action="store_true",
+                        help="print machine-readable JSON")
+
+    community = sub.add_parser(
+        "community",
+        help="merge roommates' voluntary exports into a shared summary",
+        description=(
+            "Each student scans their own machine and shares the --json "
+            "export; DormShield merges the exports into one plain-English "
+            "shared-dorm exposure summary. Nobody scans anybody else."
+        ),
+    )
+    community.add_argument("exports", nargs="*", metavar="EXPORT.json",
+                           help="two or more saved --json exports")
+    community.add_argument(
+        "--demo", action="store_true",
+        help="use three labelled SAMPLE exports (dorm, iot, locked)")
+    community.add_argument(
+        "--labels", metavar="A,B,C",
+        help="comma-separated names for the exports, in order "
+             "(default: Participant 1, Participant 2, ...)")
+    community.add_argument("--json", action="store_true",
+                           help="print machine-readable JSON")
 
     explain = sub.add_parser(
         "explain",
@@ -82,8 +150,32 @@ def build_parser():
     return parser
 
 
+def _load_export(path):
+    """Read one saved export; return (data, error_message)."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return load_scan_data(fh.read(), source=path), None
+    except OSError as exc:
+        return None, "Could not read {}: {}".format(
+            path, exc.strerror or exc)
+    except ValueError as exc:
+        return None, str(exc)
+
+
+def _fresh_result(demo_scenario):
+    return demo_scan(demo_scenario) if demo_scenario else run_scan()
+
+
 def _cmd_scan(args):
-    result = demo_scan() if args.demo else run_scan()
+    result = _fresh_result(args.demo)
+
+    diff = None
+    if args.diff:
+        old, error = _load_export(args.diff)
+        if error:
+            print(error, file=sys.stderr)
+            return 2
+        diff = diff_scans(old, result_to_dict(result))
 
     if args.html:
         try:
@@ -93,17 +185,99 @@ def _cmd_scan(args):
             print("Could not write HTML report to {}: {}".format(
                 args.html, exc.strerror or exc), file=sys.stderr)
             return 1
+    if args.save:
+        try:
+            with open(args.save, "w", encoding="utf-8") as fh:
+                fh.write(render_json(result))
+        except OSError as exc:
+            print("Could not save JSON export to {}: {}".format(
+                args.save, exc.strerror or exc), file=sys.stderr)
+            return 1
 
     if args.json:
-        sys.stdout.write(render_json(result))
+        if diff is not None:
+            payload = {"scan": result_to_dict(result),
+                       "diff": diff_to_dict(diff)}
+            sys.stdout.write(json.dumps(payload, indent=2) + "\n")
+        else:
+            sys.stdout.write(render_json(result))
         if args.html:
-            print("HTML report written to {}".format(args.html), file=sys.stderr)
+            print("HTML report written to {}".format(args.html),
+                  file=sys.stderr)
+        if args.save:
+            print("JSON export saved to {}".format(args.save),
+                  file=sys.stderr)
     else:
         use_color = sys.stdout.isatty() and "NO_COLOR" not in os.environ
         sys.stdout.write(render_terminal(result, color=use_color))
+        if diff is not None:
+            sys.stdout.write(render_diff_text(diff))
         if args.html:
             print("HTML report written to {}".format(args.html))
+        if args.save:
+            print("JSON export saved to {}".format(args.save))
     # Findings are information, not errors: a completed scan exits 0.
+    return 0
+
+
+def _cmd_verify(args):
+    old, error = _load_export(args.saved)
+    if error:
+        print(error, file=sys.stderr)
+        return 2
+    result = _fresh_result(args.demo)
+    outcome = verify_scan(old, result_to_dict(result))
+    if args.json:
+        sys.stdout.write(json.dumps(verify_to_dict(outcome), indent=2)
+                         + "\n")
+    else:
+        sys.stdout.write(render_verify_text(
+            outcome, sample=result.demo))
+    return 0
+
+
+def _cmd_community(args):
+    if args.demo:
+        participants = [
+            ("Roommate A (dorm sample)",
+             result_to_dict(demo_scan("dorm"))),
+            ("Roommate B (IoT sample)",
+             result_to_dict(demo_scan("iot"))),
+            ("Roommate C (locked sample)",
+             result_to_dict(demo_scan("locked"))),
+        ]
+    else:
+        if len(args.exports) < 2:
+            print("Community summary needs at least two students' "
+                  "--json exports (or --demo).", file=sys.stderr)
+            return 2
+        labels = None
+        if args.labels:
+            labels = [label.strip() for label in args.labels.split(",")]
+            if len(labels) != len(args.exports):
+                print("--labels needs one name per export ({} given, "
+                      "{} exports).".format(len(labels),
+                                             len(args.exports)),
+                      file=sys.stderr)
+                return 2
+        participants = []
+        for index, path in enumerate(args.exports):
+            data, error = _load_export(path)
+            if error:
+                print(error, file=sys.stderr)
+                return 2
+            label = labels[index] if labels else \
+                "Participant {}".format(index + 1)
+            participants.append((label, data))
+    try:
+        summary = community_summary(participants)
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    if args.json:
+        sys.stdout.write(json.dumps(summary, indent=2) + "\n")
+    else:
+        sys.stdout.write(render_community_text(summary))
     return 0
 
 
@@ -136,6 +310,10 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.command == "scan":
         return _cmd_scan(args)
+    if args.command == "verify":
+        return _cmd_verify(args)
+    if args.command == "community":
+        return _cmd_community(args)
     if args.command == "explain":
         return _cmd_explain(args)
     parser.print_help()

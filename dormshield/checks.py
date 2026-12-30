@@ -66,6 +66,13 @@ class NetworkInfo:
     gateway_open_ports: list = field(default_factory=list)  # None = not probed
     dns_servers: list = field(default_factory=list)
     dns_works: bool = None  # True / False / None = could not test
+    # Second-signal DNS comparison (Smart R1 decision 8): the same test
+    # name asked of the configured resolver and a well-known public one.
+    dns_public_server: str = None
+    dns_answers: list = field(default_factory=list)
+    dns_public_answers: list = field(default_factory=list)
+    # "agree" / "differ" / "unavailable" / None = not compared
+    dns_comparison: str = None
 
 
 @dataclass(frozen=True)
@@ -76,6 +83,10 @@ class Finding:
     title: str
     explanation: str
     fix: str = ""  # concrete next step; empty when nothing to do
+    # Stable identity across scans ("listener:tcp:23", "gateway:http"),
+    # so verify/diff/community can track the same item over time even
+    # when its wording or severity changes.
+    key: str = ""
 
 
 @dataclass
@@ -87,6 +98,8 @@ class ScanResult:
     findings: list
     demo: bool = False
     method: str = ""  # how listeners were found, in plain words
+    platform: str = ""  # OS the scan ran on ("Darwin", "Linux", ...)
+    scenario: str = ""  # demo scenario name, when demo is True
 
 
 # --------------------------------------------------------------------------
@@ -587,7 +600,107 @@ def _build_dns_query(name):
     return header + question
 
 
-def collect_network(proc_dir="/proc/net", resolv_conf="/etc/resolv.conf"):
+def parse_dns_answers(data):
+    """Extract A-record answers from a DNS response packet.
+
+    Returns a list of dotted addresses, or None when the packet is too
+    malformed to trust. Handles name compression pointers; anything
+    unexpected stops parsing instead of guessing.
+    """
+    if not data or len(data) < 12:
+        return None
+    try:
+        qdcount, ancount = struct.unpack(">HH", data[4:8])
+    except struct.error:
+        return None
+    offset = 12
+
+    def skip_name(offset):
+        jumped = False
+        end = None
+        hops = 0
+        while offset < len(data):
+            length = data[offset]
+            if length == 0:
+                offset += 1
+                break
+            if length & 0xC0 == 0xC0:
+                if offset + 1 >= len(data):
+                    return None
+                if not jumped:
+                    end = offset + 2
+                offset = ((length & 0x3F) << 8) | data[offset + 1]
+                jumped = True
+                hops += 1
+                if hops > 10:
+                    return None
+                continue
+            offset += 1 + length
+        else:
+            return None
+        return end if jumped else offset
+
+    for _ in range(qdcount):
+        offset = skip_name(offset)
+        if offset is None or offset + 4 > len(data):
+            return None
+        offset += 4
+    answers = []
+    for _ in range(ancount):
+        offset = skip_name(offset)
+        if offset is None or offset + 10 > len(data):
+            return None
+        rtype, _rclass, _ttl, rdlen = struct.unpack(
+            ">HHIH", data[offset:offset + 10])
+        offset += 10
+        if offset + rdlen > len(data):
+            return None
+        if rtype == 1 and rdlen == 4:  # A record
+            answers.append(str(ipaddress.IPv4Address(
+                data[offset:offset + 4])))
+        offset += rdlen
+    return answers
+
+
+def dns_query_answers(server, name="example.com", timeout=1.0):
+    """Ask ``server`` for ``name``'s A records; list, or None if untestable."""
+    if not server:
+        return None
+    try:
+        ipaddress.ip_address(server)
+    except ValueError:
+        return None
+    family = socket.AF_INET6 if ":" in server else socket.AF_INET
+    sock = socket.socket(family, socket.SOCK_DGRAM)
+    sock.settimeout(timeout)
+    try:
+        sock.sendto(_build_dns_query(name), (server, 53))
+        data, _ = sock.recvfrom(2048)
+    except OSError:
+        return None
+    finally:
+        sock.close()
+    if len(data) < 12 or (data[3] & 0x0F) != 0:
+        return None
+    return parse_dns_answers(data)
+
+
+def compare_dns_answers(system_answers, public_answers):
+    """Compare two resolvers' answers without over-claiming.
+
+    "agree" when the answer sets overlap (CDNs legitimately return
+    different subsets), "differ" when both answered with no overlap,
+    "unavailable" when either side could not be tested.
+    """
+    if not system_answers or not public_answers:
+        return "unavailable"
+    if set(system_answers) & set(public_answers):
+        return "agree"
+    return "differ"
+
+
+def collect_network(proc_dir="/proc/net", resolv_conf="/etc/resolv.conf",
+                    dns_query=None):
     """Gather facts about your own connection. Never raises for expected
     conditions (no network, missing files) - missing facts stay None and
     the findings explain them in plain English."""
@@ -628,7 +741,19 @@ def collect_network(proc_dir="/proc/net", resolv_conf="/etc/resolv.conf"):
         net.dns_servers = []
 
     if net.dns_servers:
-        net.dns_works = dns_resolution_works(net.dns_servers[0])
+        query = dns_query or dns_query_answers
+        system_answers = query(net.dns_servers[0])
+        net.dns_answers = system_answers or []
+        net.dns_works = bool(system_answers)
+        # Second signal: ask a well-known public resolver the same
+        # question. If the configured resolver already is that public
+        # one, ask the other well-known one instead.
+        public = "8.8.8.8" if net.dns_servers[0] == "1.1.1.1" else "1.1.1.1"
+        net.dns_public_server = public
+        public_answers = query(public)
+        net.dns_public_answers = public_answers or []
+        net.dns_comparison = compare_dns_answers(system_answers,
+                                                 public_answers)
     return net
 
 
@@ -701,8 +826,10 @@ def _owner_sentence(lst):
 def _listener_finding(lst):
     """Listener finding plus the which-program answer."""
     finding = _listener_finding_base(lst)
-    return replace(finding,
-                   explanation=finding.explanation + _owner_sentence(lst))
+    return replace(
+        finding,
+        explanation=finding.explanation + _owner_sentence(lst),
+        key="listener:{}:{}".format(lst.protocol, lst.port))
 
 
 def _network_findings(net):
@@ -795,12 +922,40 @@ def _network_findings(net):
     else:
         for server in net.dns_servers:
             findings.append(_dns_server_finding(server))
-        if net.dns_works is True:
+        if net.dns_comparison == "differ":
+            findings.append(Finding(
+                "check",
+                "DNS answers differ between resolvers",
+                "DormShield asked your resolver ({}) and a well-known "
+                "public resolver ({}) for the same test name, and they "
+                "returned completely different addresses. That can be "
+                "innocent - big sites use CDNs that answer differently "
+                "by location, and some networks filter DNS on purpose - "
+                "but it is also what DNS hijacking or a misdirected "
+                "resolver looks like, so it is worth a look.".format(
+                    net.dns_servers[0], net.dns_public_server),
+                "If you did not choose this resolver yourself, set DNS "
+                "to your router's default or a well-known resolver such "
+                "as 1.1.1.1 or 8.8.8.8, then scan again.",
+            ))
+        elif net.dns_works is True:
+            second = ""
+            if net.dns_comparison == "agree":
+                second = (" A well-known public resolver ({}) gave a "
+                          "matching answer to the same test lookup, "
+                          "which is a good sign nobody is rewriting "
+                          "your DNS.".format(net.dns_public_server))
+            elif net.dns_comparison == "unavailable":
+                second = (" DormShield also tried a well-known public "
+                          "resolver ({}) as a second opinion, but could "
+                          "not reach it - some dorm networks block "
+                          "outside DNS, so this alone is not a "
+                          "problem.".format(net.dns_public_server))
             findings.append(Finding(
                 "ok",
                 "DNS resolution works",
                 "Your resolver answered a test lookup, so name resolution "
-                "is functioning.",
+                "is functioning." + second,
                 "",
             ))
         elif net.dns_works is False:
@@ -870,6 +1025,39 @@ def _dns_server_finding(server):
     )
 
 
+def _network_finding_key(finding):
+    """Stable identity for a network finding, from its title."""
+    title = finding.title
+    if title.startswith("No local network"):
+        return "network:no-connection"
+    if title.startswith("Your address on this network"):
+        return "network:address"
+    if "router accepts Telnet" in title:
+        return "gateway:telnet"
+    if "router admin page is reachable over plain HTTP" in title:
+        return "gateway:http"
+    if "router admin page uses HTTPS" in title:
+        return "gateway:https"
+    if title.startswith("No router admin page"):
+        return "gateway:none"
+    if title.startswith("No DNS servers"):
+        return "dns:none"
+    if title.startswith("DNS answers differ"):
+        return "dns:comparison"
+    if title.startswith("DNS resolution"):
+        return "dns:resolution"
+    if "DNS" in title:
+        # Per-server findings: identity is the server address in the title.
+        for token in title.replace("(", " ").replace(")", " ").split():
+            try:
+                ipaddress.ip_address(token)
+            except ValueError:
+                continue
+            return "dns:server:{}".format(token)
+        return "dns:server"
+    return "finding:" + "-".join(title.lower().split()[:6])
+
+
 def build_findings(listeners, network):
     """Turn collected facts into findings. Used for real and demo scans."""
     findings = []
@@ -883,8 +1071,12 @@ def build_findings(listeners, network):
             "That is the quietest, safest starting point - there are no "
             "doors for the dorm network to knock on.",
             "No action needed.",
+            key="listeners:none",
         ))
-    findings.extend(_network_findings(network))
+    for finding in _network_findings(network):
+        if not finding.key:
+            finding = replace(finding, key=_network_finding_key(finding))
+        findings.append(finding)
     return findings
 
 
@@ -906,4 +1098,5 @@ def run_scan():
         findings=build_findings(listeners, network),
         demo=False,
         method=method,
+        platform=platform.system(),
     )
