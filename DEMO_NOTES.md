@@ -30,9 +30,12 @@ scope in one breath: loopback = only me, all interfaces = the whole floor.
 `python3 -m dormshield scan --demo`. Point at the SAMPLE DATA banner (say
 out loud that it's labelled - judges reward honesty). Walk the two FIX
 findings: Telnet ("your password as plain text") and SMB file sharing
-("WannaCry spread through this"). Then one CHECK (router admin over plain
-HTTP) and the OK database bound to loopback ("same kind of service, bound
-the safe way - that's the whole lesson").
+("WannaCry spread through this") - point at the program names ("the
+program holding this door is 'smbd'"). Then the UDP pair: SSDP/UPnP
+announcing the laptop to the floor (CHECK) next to mDNS labelled normal
+(INFO) - "not everything open is an emergency; DormShield tells you
+which is which". Then the OK database bound to loopback ("same kind of
+service, bound the safe way - that's the whole lesson").
 
 **1:40-2:05 - Apply one fix, re-scan.**
 Stop the dev server (Ctrl-C) or restart it bound to loopback
@@ -43,13 +46,16 @@ suggested, and now only my computer can reach it."
 **2:05-2:25 - HTML report + explain.**
 `python3 -m dormshield scan --demo --html report.html`, open it in the
 browser: same findings, shareable with a roommate or RA. Then
-`python3 -m dormshield explain telnet` - "every scary word in the report
-has a plain-English card."
+`python3 -m dormshield explain 5353` - "every scary word in the report
+has a plain-English card, and you can look it up by the port number
+right from the finding."
 
 **2:25-2:45 - Close.**
 Recap the boundary and the lesson: "You can't control the 200 strangers.
 You can control what your computer offers them." Mention: Python standard
-library only, zero dependencies, no sudo, 43 tests, MIT license. End on the
+library only, zero dependencies, no sudo, 58 tests, MIT license,
+Linux/macOS/Windows listener reading (lsof/netstat parsers
+fixture-tested; first real Mac run is the field test - say so). End on the
 repo URL.
 
 ## Recording tips

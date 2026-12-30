@@ -58,18 +58,26 @@ python3 -m dormshield scan --json     # machine-readable output
 python3 -m dormshield explain telnet  # plain-English explainer cards
 ```
 
-`explain` topics: `telnet`, `smb`, `rdp`, `ssh`, `dns`, `router`, `vpn`,
-`public-wifi` (aliases like `wifi` and `file-sharing` work too).
+`explain` has a plain-English card for every service DormShield knows,
+plus `router`, `vpn`, `public-wifi`, `ports`, `loopback`, and `firewall`.
+Aliases work (`wifi`, `upnp`, `bonjour`, `remote desktop`), and so does
+any port number from a finding: `python3 -m dormshield explain 5353`.
 
 ## What a scan checks
 
-1. **Listening TCP services on your computer.** On Linux, read directly from
-   the operating system (`/proc/net/tcp`), no privileges needed. Each
-   service is matched against a plain-English knowledge base (FTP, SSH,
-   Telnet, DNS, HTTP/HTTPS, SMB file sharing, MySQL, Remote Desktop,
-   PostgreSQL, VNC, Redis, dev servers on 8080, MongoDB, and anything
-   unknown). Severity depends on bind scope: Telnet on loopback is a
-   curiosity; Telnet on all interfaces is a **FIX**.
+1. **Listening services on your computer, TCP and UDP.** Read directly
+   from the operating system, no privileges needed: `/proc/net` on Linux,
+   `lsof` on macOS, `netstat -ano` on Windows. Each service is matched
+   against a plain-English knowledge base (FTP, SSH, Telnet, DNS,
+   HTTP/HTTPS, SMB file sharing, MySQL, Remote Desktop, PostgreSQL, VNC,
+   Redis, dev servers on 8080, MongoDB; over UDP: DHCP, TFTP, NTP,
+   NetBIOS, SNMP, SSDP/UPnP, mDNS, LLMNR; and anything unknown).
+   Severity depends on bind scope: Telnet on loopback is a curiosity;
+   Telnet on all interfaces is a **FIX**. Normal UDP citizens like mDNS
+   and the DHCP client are labelled as such, not alarm-belled. Where the
+   OS allows it, every finding also names the program holding the door
+   ("the program holding this door is 'python3'"), or says plainly that
+   it could not be identified.
 2. **Your network basics.** Your address and subnet, and your gateway
    (router) address from the routing table.
 3. **Your router's admin exposure.** DormShield probes only your own
@@ -89,13 +97,13 @@ fictional first-semester dorm laptop through the exact same pipeline as a
 real scan, and labels itself SAMPLE DATA everywhere):
 
 ```
-DormShield 1.0.0 - dorm network self-audit
+DormShield 1.1.0 - dorm network self-audit
 Checks only your own computer, router, and DNS settings. It never scans other
 people's devices.
 
 *** SAMPLE DATA - demo scenario, not a real scan of this machine ***
 
-Summary: 2 things to fix, 3 to check, 2 fine, 3 for info.
+Summary: 2 things to fix, 4 to check, 2 fine, 4 for info.
 How listeners were found: sample data (no real machine was checked).
 
 == Fix these (2) ==
@@ -104,7 +112,8 @@ How listeners were found: sample data (no real machine was checked).
     Telnet is the ancestor of SSH: it lets someone log in to this computer
     remotely. It is bound to 0.0.0.0, so everyone on your dorm network can
     reach it. Telnet sends everything, including your password, as plain
-    readable text. On a dorm network that is an open invitation.
+    readable text. On a dorm network that is an open invitation. The program
+    holding this door is 'inetd' (process 812).
     Do: Turn Telnet off completely. Use SSH instead - it does the same job
     with encryption.
 
@@ -120,12 +129,24 @@ How listeners were found: sample data (no real machine was checked).
 
 ## Honest limits
 
-- **Linux-first.** Listening services are read from `/proc`, which is exact
-  and instant. Where `/proc` is unavailable (for example macOS), DormShield
-  falls back to probing a curated list of common ports on `127.0.0.1` - that
-  fallback can miss network-facing services, and the report says so when it
-  is used.
-- **TCP only in v1.** UDP services are not audited yet.
+- **macOS/Windows parsers are fixture-tested, not yet field-tested.**
+  Listening services are read from `/proc` on Linux (exact, instant),
+  parsed from `lsof` output on macOS, and from `netstat -ano` on Windows.
+  The lsof/netstat parsers are unit-tested against recorded sample output
+  in the real formats, but this build was developed on Linux - the first
+  run on a real MacBook or Windows machine is still a field test. Program
+  names may be truncated by the OS tools themselves (`lsof` shortens long
+  names; Linux `comm` caps at 15 characters), and DormShield shows what
+  the OS reported rather than inventing the rest. Only if none of
+  /proc/lsof/netstat is available does it fall back to probing common
+  ports on `127.0.0.1`, which can miss network-facing services - the
+  report says so when that happens.
+- **Program names are best-effort.** Without sudo, services owned by the
+  system or another user may stay unidentified on Linux; Windows netstat
+  shows a process id but no name. The report says which case you are in.
+- **UDP means bound-and-waiting.** DormShield audits UDP services that
+  are bound and waiting for packets. Connected UDP client sockets (your
+  browser talking to a DNS server) are not doors and are not reported.
 - **The gateway is sometimes a guess.** When the routing table cannot be
   read, DormShield assumes the usual `.1` address and labels it a guess in
   the report. The same goes for an assumed `/24` subnet.
@@ -141,11 +162,13 @@ How listeners were found: sample data (no real machine was checked).
 ## Development
 
 ```sh
-python3 -m unittest discover   # 43 tests, no network touched
+python3 -m unittest discover   # 58 tests, no network touched
 ```
 
-Tests use fixture data for `/proc` parsing, bind-scope classification,
-severity logic, DNS/router findings, all three report formats, and the CLI.
+Tests use fixture data for `/proc`, `lsof`, and `netstat` parsing,
+bind-scope classification, UDP findings, process-owner mapping against a
+fake `/proc` tree, explain-card coverage for every knowledge-base
+service, DNS/router findings, all three report formats, and the CLI.
 The demo scenario doubles as an end-to-end fixture.
 
 ## AI-use disclosure
