@@ -14,8 +14,11 @@ fictional facts through the exact same ``build_findings`` pipeline.
 
 import ipaddress
 import os
+import platform
+import shutil
 import socket
 import struct
+import subprocess
 from dataclasses import dataclass, field
 
 from .knowledge import SERVICES
@@ -41,11 +44,14 @@ KNOWN_RESOLVERS = {
 
 @dataclass(frozen=True)
 class Listener:
-    """One TCP service listening on this computer."""
+    """One service listening on this computer."""
 
     port: int
     address: str  # bind address as text, e.g. "127.0.0.1" or "0.0.0.0"
     scope: str  # "loopback", "all", or "network"
+    protocol: str = "tcp"  # "tcp" or "udp"
+    process: str = None  # program name when the OS tells us, else None
+    pid: int = None  # process id when known, else None
 
 
 @dataclass
@@ -153,18 +159,20 @@ def parse_proc_net_tcp(text, ipv6=False):
 
 
 def dedupe_listeners(listeners):
-    """Collapse duplicates: same port+scope over IPv4 and IPv6 is one door.
-
-    If a port listens on both loopback and all interfaces, the wider
-    exposure wins - that is the one that matters.
-    """
+    """Collapse duplicates: same protocol+port+scope over IPv4 and IPv6 is
+    one door. If a port listens on both loopback and all interfaces, the
+    wider exposure wins - that is the one that matters. Between equals,
+    prefer the entry that names its program."""
     rank = {"loopback": 0, "network": 1, "all": 2}
     best = {}
     for lst in listeners:
-        current = best.get(lst.port)
-        if current is None or rank[lst.scope] > rank[current.scope]:
-            best[lst.port] = lst
-    return [best[port] for port in sorted(best)]
+        key = (lst.protocol, lst.port)
+        current = best.get(key)
+        if current is None or rank[lst.scope] > rank[current.scope] or (
+                rank[lst.scope] == rank[current.scope]
+                and current.process is None and lst.process is not None):
+            best[key] = lst
+    return [best[key] for key in sorted(best, key=lambda k: (k[1], k[0]))]
 
 
 def probe_ports(host, ports, timeout=SOCKET_TIMEOUT):
@@ -182,14 +190,153 @@ def probe_ports(host, ports, timeout=SOCKET_TIMEOUT):
     return open_ports
 
 
-def collect_listeners(proc_dir="/proc/net"):
-    """Find listening TCP services on this computer.
+# --------------------------------------------------------------------------
+# Reading listening services from lsof (macOS) and netstat (Windows).
+# These parsers are pure text-in, listeners-out, so they are unit-tested
+# against recorded sample output even on a Linux build machine.
+# --------------------------------------------------------------------------
 
-    Prefers /proc (instant, sees every port, no privileges). Falls back to
-    probing a curated list of common ports on 127.0.0.1 - that fallback can
-    only see loopback, so it understates exposure; the method string says so.
+def _split_host_port(name, ipv6_hint=False):
+    """Split an lsof/netstat NAME field into (address, port) or None.
+
+    Handles "*", "127.0.0.1:3306", "[::1]:22", "[fe80::1%en0]:5353".
+    A bare "*" address means all interfaces: 0.0.0.0, or :: for IPv6 rows.
+    """
+    if "->" in name:  # a connected socket, not a listening door
+        return None
+    if name.startswith("["):
+        close = name.find("]")
+        if close < 0 or name[close + 1:close + 2] != ":":
+            return None
+        address, port_text = name[1:close], name[close + 2:]
+        address = address.split("%", 1)[0]  # drop zone id like %en0
+    else:
+        address, sep, port_text = name.rpartition(":")
+        if not sep:
+            return None
+    if address == "*":
+        address = "::" if ipv6_hint else "0.0.0.0"
+    try:
+        port = int(port_text)
+    except ValueError:
+        return None
+    if not 0 < port < 65536:
+        return None
+    return address, port
+
+
+def parse_lsof(text):
+    """Parse `lsof -nP -iTCP -sTCP:LISTEN` (or `-iUDP`) output.
+
+    lsof helpfully names the program holding each door. Command names may
+    be truncated by lsof itself (for example "ControlCe" for Control
+    Center); DormShield shows what lsof reported, nothing invented.
+    Connected sockets (NAME contains "->") and non-LISTEN TCP rows are
+    skipped. Malformed lines are skipped, never fatal.
+    """
+    listeners = []
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) < 9 or parts[0] == "COMMAND":
+            continue
+        command, pid_text = parts[0], parts[1]
+        # Columns: COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME [STATE]
+        node_index = None
+        for i, token in enumerate(parts):
+            if token in ("TCP", "UDP"):
+                node_index = i
+                break
+        if node_index is None or node_index + 1 >= len(parts):
+            continue
+        protocol = parts[node_index].lower()
+        name = parts[node_index + 1]
+        state = ""
+        if node_index + 2 < len(parts):
+            state = parts[node_index + 2].strip("()")
+        if protocol == "tcp" and state != "LISTEN":
+            continue
+        parsed = _split_host_port(name, ipv6_hint="IPv6" in parts)
+        if parsed is None:
+            continue
+        address, port = parsed
+        try:
+            pid = int(pid_text)
+        except ValueError:
+            pid = None
+        listeners.append(Listener(port, address, classify_bind(address),
+                                  protocol=protocol, process=command,
+                                  pid=pid))
+    return listeners
+
+
+def parse_netstat(text):
+    """Parse Windows `netstat -ano` output.
+
+    TCP rows count only in LISTENING state; UDP rows count only when the
+    foreign address is *:* (bound and waiting, not a client socket).
+    netstat gives a process id but no program name, so ``process`` stays
+    None and the report says so honestly.
+    """
+    listeners = []
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) < 4 or parts[0] not in ("TCP", "UDP"):
+            continue
+        protocol = parts[0].lower()
+        local, foreign = parts[1], parts[2]
+        if protocol == "tcp":
+            if len(parts) < 5 or parts[3] != "LISTENING":
+                continue
+            pid_text = parts[4]
+        else:
+            if foreign not in ("*:*", "[::]:*"):
+                continue
+            pid_text = parts[3]
+        parsed = _split_host_port(local, ipv6_hint=local.startswith("["))
+        if parsed is None:
+            continue
+        address, port = parsed
+        try:
+            pid = int(pid_text)
+        except ValueError:
+            pid = None
+        listeners.append(Listener(port, address, classify_bind(address),
+                                  protocol=protocol, pid=pid))
+    return listeners
+
+
+def _run_command(command):
+    """Run a read-only OS query; return its stdout, or None if it failed.
+
+    Only ever used for lsof/netstat listings of this computer's own
+    sockets. A short timeout keeps a stuck tool from hanging the scan.
+    """
+    try:
+        proc = subprocess.run(command, capture_output=True, text=True,
+                              timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if proc.returncode != 0 and not proc.stdout:
+        return None
+    return proc.stdout
+
+
+def collect_listeners(proc_dir="/proc/net", system=None, runner=None,
+                      which=None):
+    """Find listening services on this computer, TCP and UDP.
+
+    Preference order, best evidence first:
+      1. /proc (Linux): instant, sees every port, no privileges.
+      2. lsof (macOS): real bind scope plus the program name per door.
+      3. netstat -ano (Windows): real bind scope plus process ids.
+      4. Probing common ports on 127.0.0.1: loopback only, so it
+         understates exposure - the method string says so plainly.
     Returns (listeners, method_in_plain_words).
     """
+    system = system or platform.system()
+    runner = runner or _run_command
+    which = which or shutil.which
+
     found = []
     read_any = False
     for name, ipv6 in (("tcp", False), ("tcp6", True)):
@@ -203,11 +350,30 @@ def collect_listeners(proc_dir="/proc/net"):
         found.extend(parse_proc_net_tcp(text, ipv6=ipv6))
     if read_any:
         return dedupe_listeners(found), "read from the operating system (/proc)"
+
+    if system == "Darwin" or which("lsof"):
+        output = runner(["lsof", "-nP", "-iTCP", "-sTCP:LISTEN"])
+        if output is not None:
+            return dedupe_listeners(parse_lsof(output)), (
+                "read from the operating system (lsof), so bind scope "
+                "and program names are real"
+            )
+
+    if system == "Windows":
+        output = runner(["netstat", "-ano"])
+        if output is not None:
+            tcp_only = [lst for lst in parse_netstat(output)
+                        if lst.protocol == "tcp"]
+            return dedupe_listeners(tcp_only), (
+                "read from the operating system (netstat), so bind scope "
+                "is real; program names are not shown by netstat"
+            )
+
     open_ports = probe_ports("127.0.0.1", COMMON_PORTS)
     listeners = [Listener(p, "127.0.0.1", "loopback") for p in open_ports]
     return listeners, (
-        "probed common ports on 127.0.0.1 only (no /proc on this system), "
-        "so network-facing services may be missed"
+        "probed common ports on 127.0.0.1 only (no /proc, lsof, or netstat "
+        "available on this system), so network-facing services may be missed"
     )
 
 
