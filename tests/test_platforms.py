@@ -92,16 +92,18 @@ class TestCollectFallbackChain(unittest.TestCase):
 
         def fake_runner(command):
             calls.append(command)
-            return LSOF_TCP
+            return LSOF_UDP if "-iUDP" in command else LSOF_TCP
 
         with tempfile.TemporaryDirectory() as empty:
             listeners, method = collect_listeners(
                 proc_dir=empty, system="Darwin", runner=fake_runner,
                 which=lambda name: None)
-        self.assertEqual(calls, [["lsof", "-nP", "-iTCP", "-sTCP:LISTEN"]])
+        self.assertEqual(calls, [["lsof", "-nP", "-iTCP", "-sTCP:LISTEN"],
+                                 ["lsof", "-nP", "-iUDP"]])
         self.assertIn("lsof", method)
-        ports = {lst.port for lst in listeners}
-        self.assertEqual(ports, {22, 3306, 7000, 49152})
+        ports = {(lst.protocol, lst.port) for lst in listeners}
+        self.assertEqual(ports, {("tcp", 22), ("tcp", 3306), ("tcp", 7000),
+                                 ("tcp", 49152), ("udp", 53), ("udp", 5353)})
 
     def test_windows_uses_netstat_when_no_proc(self):
         def fake_runner(command):
@@ -113,9 +115,11 @@ class TestCollectFallbackChain(unittest.TestCase):
                 proc_dir=empty, system="Windows", runner=fake_runner,
                 which=lambda name: None)
         self.assertIn("netstat", method)
-        # SMB over IPv4+IPv6 collapses to one door.
-        self.assertEqual([(lst.port, lst.scope) for lst in listeners],
-                         [(445, "all"), (3306, "loopback")])
+        # SMB over IPv4+IPv6 collapses to one door; UDP doors included.
+        self.assertEqual(
+            [(lst.protocol, lst.port, lst.scope) for lst in listeners],
+            [("tcp", 445, "all"), ("udp", 1900, "all"),
+             ("tcp", 3306, "loopback"), ("udp", 5353, "all")])
 
 
 if __name__ == "__main__":

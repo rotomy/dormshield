@@ -24,6 +24,10 @@ def demo_scan():
         Listener(3306, "127.0.0.1", "loopback"),
         # An unrecognised loopback service - normal, informational.
         Listener(5173, "127.0.0.1", "loopback"),
+        # UPnP discovery announcing the laptop to the whole floor (UDP).
+        Listener(1900, "0.0.0.0", "all", protocol="udp"),
+        # mDNS/Bonjour - normal Apple device discovery (UDP).
+        Listener(5353, "0.0.0.0", "all", protocol="udp"),
     ]
     listeners.sort(key=lambda lst: lst.port)
     network = NetworkInfo(

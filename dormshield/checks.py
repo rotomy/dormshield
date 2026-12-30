@@ -21,7 +21,7 @@ import struct
 import subprocess
 from dataclasses import dataclass, field
 
-from .knowledge import SERVICES
+from .knowledge import SERVICES, UDP_SERVICES
 
 # Ports DormShield probes on 127.0.0.1 when /proc is unavailable (for example
 # on macOS), and the admin ports it probes on your own gateway.
@@ -134,28 +134,48 @@ def _hex_ipv6(hex_ip):
     return str(ipaddress.IPv6Address(raw))
 
 
-def parse_proc_net_tcp(text, ipv6=False):
-    """Parse /proc/net/tcp (or tcp6) contents into listening services.
+def _parse_proc_net_rows(text, ipv6=False, protocol="tcp"):
+    """Parse /proc/net/{tcp,tcp6,udp,udp6} into (Listener, inode) rows.
 
-    Only state 0A (LISTEN) rows count. Malformed lines are skipped, never
-    fatal - a partial answer beats a traceback.
+    TCP: only state 0A (LISTEN) counts. UDP has no listen state; a bound
+    socket waiting for packets shows state 07 with no remote peer, while
+    a connected client socket shows a real remote address - only the
+    waiting kind is a door other devices can knock on. The inode lets us
+    find which program owns the socket (see map_socket_owners).
+    Malformed lines are skipped, never fatal.
     """
-    listeners = []
+    rows = []
     for line in text.splitlines()[1:]:  # first line is a header
         parts = line.split()
-        if len(parts) < 4:
+        if len(parts) < 10:
             continue
-        local, state = parts[1], parts[3]
-        if state != "0A":
-            continue
+        local, remote, state = parts[1], parts[2], parts[3]
+        if protocol == "tcp":
+            if state != "0A":
+                continue
+        else:
+            if state != "07" or not remote.endswith(":0000"):
+                continue
         hex_ip, _, hex_port = local.partition(":")
         try:
             port = int(hex_port, 16)
             address = _hex_ipv6(hex_ip) if ipv6 else _hex_ipv4(hex_ip)
+            inode = int(parts[9])
         except ValueError:
             continue
-        listeners.append(Listener(port, address, classify_bind(address)))
-    return listeners
+        rows.append((Listener(port, address, classify_bind(address),
+                              protocol=protocol), inode))
+    return rows
+
+
+def parse_proc_net_tcp(text, ipv6=False):
+    """Parse /proc/net/tcp (or tcp6) contents into listening services."""
+    return [lst for lst, _ in _parse_proc_net_rows(text, ipv6, "tcp")]
+
+
+def parse_proc_net_udp(text, ipv6=False):
+    """Parse /proc/net/udp (or udp6) contents into bound UDP services."""
+    return [lst for lst, _ in _parse_proc_net_rows(text, ipv6, "udp")]
 
 
 def dedupe_listeners(listeners):
@@ -339,7 +359,8 @@ def collect_listeners(proc_dir="/proc/net", system=None, runner=None,
 
     found = []
     read_any = False
-    for name, ipv6 in (("tcp", False), ("tcp6", True)):
+    for name, ipv6, protocol in (("tcp", False, "tcp"), ("tcp6", True, "tcp"),
+                                 ("udp", False, "udp"), ("udp6", True, "udp")):
         path = os.path.join(proc_dir, name)
         try:
             with open(path, "r", encoding="ascii", errors="replace") as fh:
@@ -347,26 +368,32 @@ def collect_listeners(proc_dir="/proc/net", system=None, runner=None,
         except OSError:
             continue
         read_any = True
-        found.extend(parse_proc_net_tcp(text, ipv6=ipv6))
+        found.extend(parse_proc_net_tcp(text, ipv6=ipv6) if protocol == "tcp"
+                     else parse_proc_net_udp(text, ipv6=ipv6))
     if read_any:
-        return dedupe_listeners(found), "read from the operating system (/proc)"
+        return dedupe_listeners(found), (
+            "read from the operating system (/proc), TCP and UDP")
 
     if system == "Darwin" or which("lsof"):
         output = runner(["lsof", "-nP", "-iTCP", "-sTCP:LISTEN"])
         if output is not None:
-            return dedupe_listeners(parse_lsof(output)), (
-                "read from the operating system (lsof), so bind scope "
-                "and program names are real"
-            )
+            listeners = parse_lsof(output)
+            udp_output = runner(["lsof", "-nP", "-iUDP"])
+            if udp_output is not None:
+                listeners.extend(parse_lsof(udp_output))
+                method = ("read from the operating system (lsof), TCP and "
+                          "UDP, so bind scope and program names are real")
+            else:
+                method = ("read from the operating system (lsof), TCP only; "
+                          "UDP services could not be read")
+            return dedupe_listeners(listeners), method
 
     if system == "Windows":
         output = runner(["netstat", "-ano"])
         if output is not None:
-            tcp_only = [lst for lst in parse_netstat(output)
-                        if lst.protocol == "tcp"]
-            return dedupe_listeners(tcp_only), (
-                "read from the operating system (netstat), so bind scope "
-                "is real; program names are not shown by netstat"
+            return dedupe_listeners(parse_netstat(output)), (
+                "read from the operating system (netstat), TCP and UDP, so "
+                "bind scope is real; program names are not shown by netstat"
             )
 
     open_ports = probe_ports("127.0.0.1", COMMON_PORTS)
@@ -518,14 +545,16 @@ def collect_network(proc_dir="/proc/net", resolv_conf="/etc/resolv.conf"):
 # --------------------------------------------------------------------------
 
 def _listener_finding(lst):
-    """One finding for one listening service."""
-    info = SERVICES.get(lst.port)
+    """One finding for one listening service, TCP or UDP."""
+    info = (UDP_SERVICES if lst.protocol == "udp" else SERVICES).get(lst.port)
+    port_label = "{}port {}".format(
+        "UDP " if lst.protocol == "udp" else "", lst.port)
     if lst.scope == "loopback":
         if info:
             return Finding(
                 "ok",
-                "{} (port {}) is only reachable from this computer".format(
-                    info.name, lst.port),
+                "{} ({}) is only reachable from this computer".format(
+                    info.name, port_label),
                 "{} It is bound to {}, so {}. This is the safe way to run it.".format(
                     info.what, lst.address, SCOPE_PLAIN[lst.scope]),
                 "No action needed. Keep it bound to loopback unless you "
@@ -533,34 +562,33 @@ def _listener_finding(lst):
             )
         return Finding(
             "info",
-            "Something is listening on port {}, loopback only".format(lst.port),
+            "Something is listening on {}, loopback only".format(port_label),
             "DormShield does not recognise this service, but it is bound to {}, "
             "so {}. Loopback-only services are normally fine - many apps use "
             "them internally.".format(lst.address, SCOPE_PLAIN[lst.scope]),
-            "No action needed unless you do not recognise the program. "
-            "On Linux, 'ss -tlnp' shows which program owns each port.",
+            "No action needed unless you do not recognise the program.",
         )
     # Reachable from the network: the dorm can knock on this door.
     if info:
         return Finding(
             info.severity_exposed,
-            "{} (port {}) is reachable from your whole network".format(
-                info.name, lst.port),
+            "{} ({}) is reachable from your whole network".format(
+                info.name, port_label),
             "{} It is bound to {}, so {}. {}".format(
                 info.what, lst.address, SCOPE_PLAIN[lst.scope], info.why),
             info.fix,
         )
     return Finding(
         "check",
-        "Unknown service on port {} is reachable from your whole network".format(
-            lst.port),
-        "Something on this computer is listening on port {}, bound to {}, so {}. "
+        "Unknown service on {} is reachable from your whole network".format(
+            port_label),
+        "Something on this computer is listening on {}, bound to {}, so {}. "
         "DormShield does not know what it is - and a service you cannot name is "
-        "a service you cannot vouch for.".format(
-            lst.port, lst.address, SCOPE_PLAIN[lst.scope]),
-        "Find out what it is: on Linux run 'ss -tlnp' and look for :{}. "
-        "If you do not recognise it, close the program or bind it to 127.0.0.1.".format(
-            lst.port),
+        "a service you cannot vouch for. It may be a game, a VPN, or a class "
+        "project you meant to share.".format(
+            port_label, lst.address, SCOPE_PLAIN[lst.scope]),
+        "Find out what it is. If you do not recognise it, close the program "
+        "or bind it to 127.0.0.1.",
     )
 
 

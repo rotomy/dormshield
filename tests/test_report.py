@@ -35,7 +35,7 @@ class TestTerminalReport(unittest.TestCase):
         self.assertGreaterEqual(self.text.count("SAMPLE DATA"), 2)
 
     def test_summary_and_sections(self):
-        self.assertIn("Summary: 2 things to fix, 3 to check, 2 fine, 3 for info.",
+        self.assertIn("Summary: 2 things to fix, 4 to check, 2 fine, 4 for info.",
                       self.text)
         for heading in ("Fix these", "Worth checking", "Looking fine",
                         "Good to know"):
@@ -92,10 +92,10 @@ class TestJsonReport(unittest.TestCase):
         self.assertTrue(data["demo"])
         self.assertTrue(data["sample_data"])
         self.assertEqual(data["summary"],
-                         {"fix": 2, "check": 3, "ok": 2, "info": 3})
-        self.assertEqual(len(data["findings"]), 10)
+                         {"fix": 2, "check": 4, "ok": 2, "info": 4})
+        self.assertEqual(len(data["findings"]), 12)
         ports = {lst["port"] for lst in data["listeners"]}
-        self.assertEqual(ports, {22, 23, 445, 3306, 5173, 8080})
+        self.assertEqual(ports, {22, 23, 445, 1900, 3306, 5173, 5353, 8080})
         for finding in data["findings"]:
             self.assertIn(finding["severity"], ("fix", "check", "ok", "info"))
             self.assertTrue(finding["title"])

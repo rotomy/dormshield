@@ -10,12 +10,13 @@ from dormshield.checks import (
     classify_bind,
     dedupe_listeners,
     parse_proc_net_tcp,
+    parse_proc_net_udp,
     parse_resolv_conf,
     parse_route,
     summarize,
 )
 from dormshield.demo import demo_scan
-from dormshield.knowledge import SERVICES, TOPICS, lookup_topic
+from dormshield.knowledge import SERVICES, TOPICS, UDP_SERVICES, lookup_topic
 
 # Realistic /proc/net/tcp contents: MySQL on loopback, Telnet on all
 # interfaces, one established connection (state 01, must be ignored),
@@ -33,6 +34,18 @@ PROC_TCP6 = """\
   sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
    0: 00000000000000000000000001000000:0016 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 44444 1 0000000000000000 100 0 0 10 0
    1: 00000000000000000000000000000000:01BD 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 55555 1 0000000000000000 100 0 0 10 0
+"""
+
+
+# /proc/net/udp: mDNS on all interfaces (state 07, no peer), a loopback
+# DNS stub, the DHCP client, and one connected client socket (state 01
+# with a real peer - must be ignored, it is not a listening door).
+PROC_UDP = """\
+  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
+   0: 00000000:14E9 00000000:0000 07 00000000:00000000 00:00000000 00000000   999        0 66666 2 0000000000000000 0
+   1: 3500007F:0035 00000000:0000 07 00000000:00000000 00:00000000 00000000   999        0 77777 2 0000000000000000 0
+   2: 00000000:0044 00000000:0000 07 00000000:00000000 00:00000000 00000000     0        0 88888 2 0000000000000000 0
+   3: 2A01A8C0:D8F0 08080808:0035 01 00000000:00000000 00:00000000 00000000  1000        0 99999 2 0000000000000000 0
 """
 
 PROC_ROUTE = """\
@@ -83,6 +96,17 @@ class TestProcParsing(unittest.TestCase):
     def test_empty_and_header_only(self):
         self.assertEqual(parse_proc_net_tcp(""), [])
         self.assertEqual(parse_proc_net_tcp("  sl  local_address\n"), [])
+        self.assertEqual(parse_proc_net_udp(""), [])
+
+    def test_udp_bound_only_not_connected_clients(self):
+        listeners = parse_proc_net_udp(PROC_UDP)
+        self.assertEqual(
+            [(lst.port, lst.address, lst.scope, lst.protocol)
+             for lst in listeners],
+            [(5353, "0.0.0.0", "all", "udp"),
+             (53, "127.0.0.53", "loopback", "udp"),
+             (68, "0.0.0.0", "all", "udp")],
+        )
 
 
 class TestBindScope(unittest.TestCase):
@@ -120,6 +144,15 @@ class TestKnowledgeBase(unittest.TestCase):
             self.assertTrue(info.why, port)
             self.assertTrue(info.fix, port)
             self.assertIn(info.severity_exposed, ("fix", "check", "ok"), port)
+
+    def test_udp_services_present_and_complete(self):
+        for port in (53, 67, 68, 69, 123, 137, 161, 1900, 5353, 5355):
+            self.assertIn(port, UDP_SERVICES)
+        for port, info in UDP_SERVICES.items():
+            self.assertTrue(info.name and info.what and info.why
+                            and info.fix, port)
+            self.assertIn(info.severity_exposed,
+                          ("fix", "check", "ok", "info"), port)
 
     def test_required_topics_present(self):
         for topic in ("telnet", "smb", "rdp", "ssh", "dns", "router",
@@ -163,6 +196,17 @@ class TestFindings(unittest.TestCase):
             Listener(5173, "127.0.0.1", "loopback"),
         ])
         self.assertEqual([f.severity for f in findings[:2]], ["check", "info"])
+
+    def test_udp_findings_by_service(self):
+        findings = self.severities_for([
+            Listener(1900, "0.0.0.0", "all", protocol="udp"),
+            Listener(5353, "0.0.0.0", "all", protocol="udp"),
+            Listener(67, "0.0.0.0", "all", protocol="udp"),
+            Listener(53, "127.0.0.53", "loopback", protocol="udp"),
+        ])
+        self.assertEqual([f.severity for f in findings[:4]],
+                         ["check", "info", "fix", "ok"])
+        self.assertIn("UDP port 1900", findings[0].title)
 
     def test_no_listeners_is_ok(self):
         findings = self.severities_for([])
@@ -220,7 +264,7 @@ class TestFindings(unittest.TestCase):
         result = demo_scan()
         self.assertTrue(result.demo)
         self.assertEqual(summarize(result.findings),
-                         {"fix": 2, "check": 3, "ok": 2, "info": 3})
+                         {"fix": 2, "check": 4, "ok": 2, "info": 4})
 
 
 class TestConfigParsing(unittest.TestCase):

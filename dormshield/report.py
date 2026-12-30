@@ -115,7 +115,9 @@ def result_to_dict(result):
         "method": result.method,
         "summary": summarize(result.findings),
         "listeners": [
-            {"port": lst.port, "address": lst.address, "scope": lst.scope}
+            {"port": lst.port, "address": lst.address, "scope": lst.scope,
+             "protocol": lst.protocol, "process": lst.process,
+             "pid": lst.pid}
             for lst in result.listeners
         ],
         "network": {

@@ -159,6 +159,113 @@ SERVICES = {
     ),
 }
 
+# UDP services: connectionless, often discovery protocols that announce
+# your device to the whole dorm network by design. Some are normal and
+# expected (mDNS, the DHCP client); others are classic trouble.
+UDP_SERVICES = {
+    53: ServiceInfo(
+        name="DNS service (UDP)",
+        what="A DNS service answers name lookups - turning example.com into an address - for other devices.",
+        why="Running one means neighbours may ask your computer where websites live. "
+        "A misconfigured DNS service can be abused to amplify attacks on other people.",
+        severity_exposed="check",
+        fix="If you did not set up a DNS server on purpose, turn it off. Your router "
+        "already provides DNS for the network.",
+    ),
+    67: ServiceInfo(
+        name="DHCP server (hands out network addresses)",
+        what="DHCP is how devices get their network address when they join Wi-Fi. A DHCP "
+        "server is the program handing those addresses out.",
+        why="Only the router should do this job. A second DHCP server on a dorm network "
+        "can hand out wrong settings and quietly redirect other students' traffic.",
+        severity_exposed="fix",
+        fix="Turn this off unless you run the network. If it came from a virtual-machine "
+        "or hotspot feature, disable that feature's network sharing.",
+    ),
+    68: ServiceInfo(
+        name="DHCP client (asks for your network address)",
+        what="This is your computer asking the router for its network address - the "
+        "normal client half of DHCP.",
+        why="Every device on Wi-Fi does this. It is expected and harmless; it only "
+        "listens for the router's reply.",
+        severity_exposed="info",
+        fix="No action needed. This is your computer being a normal network citizen.",
+    ),
+    69: ServiceInfo(
+        name="TFTP (simple file transfer)",
+        what="TFTP is a bare-bones file-copy service, often used to update routers and "
+        "other network gear.",
+        why="TFTP has no passwords and no encryption. Anyone on the dorm network can "
+        "read or write the files it serves.",
+        severity_exposed="fix",
+        fix="Turn TFTP off when you are not actively using it to update a device.",
+    ),
+    123: ServiceInfo(
+        name="NTP (clock synchronisation)",
+        what="NTP keeps computer clocks accurate by asking time servers what time it is.",
+        why="A listening NTP service is usually your system keeping time. It becomes a "
+        "problem mainly if it answers time queries from the whole network, which can be "
+        "abused to amplify attacks.",
+        severity_exposed="info",
+        fix="No action needed for the built-in time service. If you installed an NTP "
+        "server yourself, restrict it to this computer.",
+    ),
+    137: ServiceInfo(
+        name="NetBIOS name service (old Windows networking)",
+        what="NetBIOS is the old Windows system for finding computers by name on a "
+        "local network.",
+        why="It announces your computer's name and workgroup to the whole dorm network "
+        "and answers questions from strangers. Modern Windows does not need it.",
+        severity_exposed="check",
+        fix="Disable NetBIOS over TCP/IP in your network adapter settings, and set the "
+        "network profile to Public.",
+    ),
+    161: ServiceInfo(
+        name="SNMP (device management)",
+        what="SNMP lets network managers monitor and configure devices like routers, "
+        "printers, and servers.",
+        why="SNMP often still uses the factory community strings 'public' and 'private' "
+        "as passwords - everyone knows them. Exposed SNMP can leak device details or "
+        "allow reconfiguration.",
+        severity_exposed="fix",
+        fix="Turn SNMP off unless you manage this device with it. If you keep it, "
+        "change the community strings and prefer SNMPv3 with authentication.",
+    ),
+    1900: ServiceInfo(
+        name="SSDP / UPnP discovery",
+        what="SSDP is how devices announce themselves for UPnP - media servers, smart "
+        "TVs, game consoles, and routers finding each other automatically.",
+        why="It broadcasts what your device is to the whole dorm network. Worse, UPnP "
+        "on routers can open ports into your devices without asking you.",
+        severity_exposed="check",
+        fix="If you do not use media sharing or device discovery, turn UPnP/SSDP off "
+        "in the app or device settings. On your own router, disabling UPnP is a "
+        "good default.",
+    ),
+    5353: ServiceInfo(
+        name="mDNS / Bonjour (device discovery)",
+        what="mDNS lets devices find each other by name without a server - AirPlay, "
+        "printers, and file sharing on Apple devices all use it.",
+        why="It announces your device name and the services you offer to everyone on "
+        "the dorm network. That is normal for Apple devices, but worth knowing: your "
+        "laptop is introducing itself to the floor.",
+        severity_exposed="info",
+        fix="No action needed on a Mac - this is built in. If you do not use AirPlay "
+        "or sharing features, turning those off reduces what is announced.",
+    ),
+    5355: ServiceInfo(
+        name="LLMNR (Windows name lookup fallback)",
+        what="LLMNR is a Windows fallback for finding computers by name when DNS "
+        "does not know the answer - it asks the whole local network instead.",
+        why="Anyone on the dorm network can answer those questions and pretend to be "
+        "the computer you asked for. It is a classic way to steal Windows logins on "
+        "shared networks.",
+        severity_exposed="check",
+        fix="Disable LLMNR in Windows settings (or set the network profile to Public, "
+        "which limits it), and rely on normal DNS.",
+    ),
+}
+
 
 @dataclass(frozen=True)
 class Topic:
