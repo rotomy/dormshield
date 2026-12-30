@@ -214,12 +214,30 @@ class TestKnowledgeBase(unittest.TestCase):
                       "vpn", "public-wifi"):
             self.assertIn(topic, TOPICS)
 
+    def test_every_kb_service_has_an_explain_card(self):
+        # By topic name and by port number, TCP and UDP alike.
+        for port in list(SERVICES) + list(UDP_SERVICES):
+            self.assertIsNotNone(lookup_topic(str(port)), port)
+        for topic in ("ftp", "http", "https", "mysql", "postgresql",
+                      "vnc", "redis", "mongodb", "dev-server", "dhcp",
+                      "tftp", "ntp", "netbios", "snmp", "ssdp", "mdns",
+                      "llmnr", "ports", "loopback", "firewall"):
+            self.assertIn(topic, TOPICS)
+        for topic, card in TOPICS.items():
+            self.assertTrue(card.title and card.what
+                            and card.why_it_matters and card.what_to_do,
+                            topic)
+
     def test_topic_lookup_and_aliases(self):
         self.assertIsNotNone(lookup_topic("telnet"))
         self.assertIsNotNone(lookup_topic("TELNET"))
         self.assertIs(lookup_topic("wifi"), TOPICS["public-wifi"])
         self.assertIs(lookup_topic("file-sharing"), TOPICS["smb"])
         self.assertIsNone(lookup_topic("quantum-teleportation"))
+        self.assertIs(lookup_topic("23"), TOPICS["telnet"])
+        self.assertIs(lookup_topic("5353"), TOPICS["mdns"])
+        self.assertIs(lookup_topic("upnp"), TOPICS["ssdp"])
+        self.assertIs(lookup_topic("remote desktop"), TOPICS["rdp"])
 
 
 class TestFindings(unittest.TestCase):

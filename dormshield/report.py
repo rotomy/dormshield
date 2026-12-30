@@ -94,7 +94,8 @@ def render_terminal(result, color=False):
     lines.append("")
     lines.append(textwrap.fill(
         "Tip: run 'python3 -m dormshield explain <topic>' for plain-English "
-        "cards (telnet, smb, rdp, ssh, dns, router, vpn, public-wifi).",
+        "cards - try telnet, smb, mdns, loopback, or any port number "
+        "from a finding above, like 'explain 5353'.",
         width=78))
     if result.demo:
         lines.append("Reminder: " + SAMPLE_BANNER + ".")

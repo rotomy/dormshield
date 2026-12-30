@@ -377,6 +377,227 @@ TOPICS = {
         "use a VPN for sensitive accounts. Run DormShield's scan to see what your "
         "computer is offering the room.",
     ),
+    "ftp": Topic(
+        title="FTP - file transfer without a lock",
+        what="FTP (port 21) is a 1970s protocol for copying files between computers. "
+        "It still appears on old servers, cameras, and some class setups.",
+        why_it_matters="FTP sends your username, password, and files as plain text. "
+        "On a dorm network, anyone capturing traffic can read all three. There is no "
+        "setting that makes FTP safe on a shared network.",
+        what_to_do="Turn FTP off. Use SFTP (file transfer over SSH) or a normal cloud "
+        "drive instead - both encrypt everything.",
+    ),
+    "http": Topic(
+        title="HTTP - web pages anyone can read",
+        what="HTTP (port 80) is how browsers fetch web pages. If your computer is "
+        "listening on port 80, it is running a web server - perhaps a class project "
+        "or a forgotten test server.",
+        why_it_matters="HTTP is not encrypted: pages, passwords typed into them, and "
+        "files the server shares can be read or changed by others on the dorm network. "
+        "A forgotten server also stops receiving security updates.",
+        what_to_do="Stop the server when you are done, or bind it to 127.0.0.1 so only "
+        "this computer can reach it. For anything real, use HTTPS.",
+    ),
+    "https": Topic(
+        title="HTTPS - web pages with encryption",
+        what="HTTPS (port 443) is HTTP wrapped in encryption. It is what the padlock "
+        "in your browser means. Listening on 443 means your computer runs an "
+        "encrypted web server.",
+        why_it_matters="The encryption is good - neighbours cannot read the traffic. "
+        "The remaining question is whether you meant to run a server at all. A server "
+        "you forgot about is a server nobody patches.",
+        what_to_do="No action if you set it up on purpose and keep it updated. If you "
+        "do not recognise it, find the program (DormShield names it when it can) and "
+        "turn it off.",
+    ),
+    "mysql": Topic(
+        title="MySQL - a database with a front door",
+        what="MySQL (port 3306) is a database: it stores structured data for apps and "
+        "websites. Students often install it for a class project and forget it is "
+        "running.",
+        why_it_matters="Databases hold the good stuff - accounts, messages, project "
+        "data. Exposed databases are probed automatically, and a dorm network gives "
+        "every device on the floor a clear path to yours.",
+        what_to_do="Make MySQL listen on 127.0.0.1 only (bind-address = 127.0.0.1 in "
+        "its config) so only programs on this computer can reach it. Your class "
+        "project will work exactly the same.",
+    ),
+    "postgresql": Topic(
+        title="PostgreSQL - the other database",
+        what="PostgreSQL (port 5432) is a database like MySQL, popular in web "
+        "development courses. It stores your app's data and answers queries from "
+        "your code.",
+        why_it_matters="Same story as any exposed database: automated attacks, "
+        "password guessing, and data you care about, all reachable from the dorm "
+        "network if it binds to all interfaces.",
+        what_to_do="Set listen_addresses = 'localhost' in postgresql.conf and restart "
+        "it. Local development is unaffected; the dorm network is locked out.",
+    ),
+    "vnc": Topic(
+        title="VNC - remote screen sharing, weak lock",
+        what="VNC (port 5900) lets someone view and control your computer's screen "
+        "from another device. It predates modern remote-desktop tools.",
+        why_it_matters="VNC passwords are often short, and its encryption is weak or "
+        "off by default. Whoever gets in sees everything you see - messages, "
+        "documents, logged-in accounts.",
+        what_to_do="Turn VNC off when you are not using it. If you need remote "
+        "access, tunnel it through SSH or a VPN instead of leaving it open to the "
+        "dorm network.",
+    ),
+    "redis": Topic(
+        title="Redis - the database that trusts everyone",
+        what="Redis (port 6379) is a fast in-memory database web apps use for "
+        "caching and queues. It was designed for trusted networks.",
+        why_it_matters="Redis often has no password at all. An exposed Redis can be "
+        "read, wiped, or used as a stepping stone into the computer - and scanners "
+        "look for exactly this, constantly.",
+        what_to_do="Set 'bind 127.0.0.1' and a requirepass password in redis.conf, "
+        "then restart Redis. Local apps keep working; the network does not get in.",
+    ),
+    "mongodb": Topic(
+        title="MongoDB - documents behind a door",
+        what="MongoDB (port 27017) is a database that stores documents instead of "
+        "tables. It is a favourite in web-development courses and hackathon projects.",
+        why_it_matters="Exposed MongoDB instances with no password have been wiped "
+        "by ransom bots for years: pay up or lose the data. A dorm network is an "
+        "easy path in for those bots.",
+        what_to_do="Set bindIp: 127.0.0.1 in mongod.conf and enable authentication, "
+        "then restart MongoDB.",
+    ),
+    "dev-server": Topic(
+        title="Dev servers - your class project, visible to the floor",
+        what="Port 8080 (and friends like 3000, 5000, 5173) is where development web "
+        "servers live: the 'npm run dev' or 'python -m http.server' you started for "
+        "a class project.",
+        why_it_matters="Dev servers are built for convenience, not safety. They show "
+        "error pages with file paths, accept uploads, and often have no login - and "
+        "many bind to all interfaces by default, so the whole dorm can browse your "
+        "unfinished project and its files.",
+        what_to_do="Bind to 127.0.0.1 while you work (for example --host 127.0.0.1), "
+        "and stop the server when you are done. If a teammate must see it, share "
+        "deliberately and briefly, not by default forever.",
+    ),
+    "dhcp": Topic(
+        title="DHCP - who hands out network addresses",
+        what="When your laptop joins Wi-Fi, DHCP gives it a network address and tells "
+        "it where the router and DNS are. The router is the DHCP server (UDP port "
+        "67); your computer is the client (UDP port 68).",
+        why_it_matters="Your computer listening as a client is completely normal. "
+        "Your computer acting as a server is not: a second DHCP server can hand "
+        "neighbours wrong settings and redirect their traffic through you.",
+        what_to_do="Client: nothing, it is supposed to be there. Server: turn it off "
+        "- it usually comes from a hotspot or virtual-machine sharing feature.",
+    ),
+    "tftp": Topic(
+        title="TFTP - file transfer with no questions asked",
+        what="TFTP (UDP port 69) is a bare-bones file-copy service used to update "
+        "routers, switches, and other network gear.",
+        why_it_matters="TFTP has no passwords and no encryption. If your computer "
+        "serves TFTP to the dorm network, anyone can read or write the files it "
+        "offers.",
+        what_to_do="Run TFTP only while you are actively updating a device, then "
+        "turn it off.",
+    ),
+    "ntp": Topic(
+        title="NTP - keeping clocks honest",
+        what="NTP (UDP port 123) synchronises computer clocks. Your system asks time "
+        "servers what time it is so timestamps, logins, and certificates work.",
+        why_it_matters="The built-in time service listening is normal. It only "
+        "becomes a problem if your computer answers time queries from the whole "
+        "network, which can be abused to amplify attacks on others.",
+        what_to_do="Leave the built-in service alone. If you installed an NTP server "
+        "yourself, restrict it to this computer.",
+    ),
+    "netbios": Topic(
+        title="NetBIOS - old Windows name tags",
+        what="NetBIOS (UDP port 137) is the legacy Windows system for finding "
+        "computers by name on a local network. It announces your computer's name "
+        "and workgroup.",
+        why_it_matters="It tells every device on the dorm network who you are and "
+        "answers their questions. Modern Windows networking does not need it, so it "
+        "is pure exposure.",
+        what_to_do="Disable NetBIOS over TCP/IP in your adapter settings and set the "
+        "network profile to Public.",
+    ),
+    "snmp": Topic(
+        title="SNMP - device management with known passwords",
+        what="SNMP (UDP port 161) lets network managers monitor and configure "
+        "routers, printers, and servers - temperatures, traffic, settings.",
+        why_it_matters="SNMP traditionally uses community strings as passwords, and "
+        "the factory defaults are 'public' and 'private' - printed in every manual. "
+        "Exposed SNMP can leak device details or allow reconfiguration.",
+        what_to_do="Turn SNMP off unless you manage the device with it. If you keep "
+        "it, change the community strings and prefer SNMPv3 with authentication.",
+    ),
+    "ssdp": Topic(
+        title="SSDP / UPnP - devices introducing themselves",
+        what="SSDP (UDP port 1900) is how UPnP devices find each other: media "
+        "servers, smart TVs, consoles, and routers announcing 'here I am, here is "
+        "what I do'.",
+        why_it_matters="It broadcasts what your device is to the whole dorm network. "
+        "UPnP on a router goes further: apps can ask it to open ports into your "
+        "devices without ever asking you.",
+        what_to_do="Turn UPnP/SSDP off in apps and devices you do not use for media "
+        "sharing. On your own router, disabling UPnP is a good default.",
+    ),
+    "mdns": Topic(
+        title="mDNS / Bonjour - Apple device discovery",
+        what="mDNS (UDP port 5353) lets devices find each other by name without a "
+        "server. AirPlay, printers, and Mac file sharing all use it; Apple calls "
+        "it Bonjour.",
+        why_it_matters="Your laptop announces its name and the services it offers "
+        "to everyone on the dorm network. That is normal for Apple devices, but it "
+        "is worth knowing your machine is introducing itself to the floor.",
+        what_to_do="No action needed on a Mac - it is built in. Turning off AirPlay "
+        "and sharing features you do not use reduces what gets announced.",
+    ),
+    "llmnr": Topic(
+        title="LLMNR - asking the room who is who",
+        what="LLMNR (UDP port 5355) is a Windows fallback: when DNS does not know a "
+        "computer's name, Windows asks every device on the local network instead.",
+        why_it_matters="Anyone can answer. An attacker on the dorm network can "
+        "pretend to be the file server you asked for and harvest your Windows login "
+        "attempt. It is a classic shared-network trick.",
+        what_to_do="Disable LLMNR in Windows settings, or set the network profile "
+        "to Public, and rely on normal DNS.",
+    ),
+    "ports": Topic(
+        title="Ports - numbered doors on your computer",
+        what="A port is a numbered door (0-65535) that a program listens on. Web "
+        "servers use 80/443, SSH uses 22, databases have their own. TCP ports are "
+        "conversations with delivery confirmation; UDP ports are postcards - fast, "
+        "no confirmation, used for discovery and DNS.",
+        why_it_matters="Every listening port is a door someone can knock on. What "
+        "matters is who can reach the door (loopback = only you; all interfaces = "
+        "the whole dorm network) and what is behind it.",
+        what_to_do="Run DormShield's scan to see your doors. Close programs you do "
+        "not use, and bind the rest to 127.0.0.1. Try 'explain loopback' next.",
+    ),
+    "loopback": Topic(
+        title="Loopback vs all interfaces - the whole lesson",
+        what="When a program starts listening, it chooses an address. Loopback "
+        "(127.0.0.1, or ::1) means only this computer can connect. All interfaces "
+        "(0.0.0.0, or ::) means every network the computer joins - including dorm "
+        "Wi-Fi - can connect.",
+        why_it_matters="The same database is a tool on loopback and an invitation "
+        "on all interfaces. Most 'hacked in the dorm' stories are not exotic: a "
+        "service bound wide open by default, found by a neighbour's scan.",
+        what_to_do="Prefer loopback for databases, dev servers, and admin tools. "
+        "Most programs have a bind/host setting: 127.0.0.1 is the safe value. "
+        "DormShield's scan shows you which choice each of your services made.",
+    ),
+    "firewall": Topic(
+        title="Firewall - the bouncer for your doors",
+        what="A firewall decides which incoming connections your computer accepts. "
+        "Windows, macOS, and Linux all ship with one; 'Public network' profiles "
+        "make it stricter.",
+        why_it_matters="A firewall is a second line of defence: even if a service "
+        "binds to all interfaces, the firewall can refuse the dorm network. But it "
+        "only helps if it is on, and apps you allowed once stay allowed.",
+        what_to_do="Keep the firewall on, set dorm Wi-Fi to Public, and review the "
+        "allowed-apps list now and then. Still fix exposed services - a bouncer is "
+        "not a substitute for locking doors.",
+    ),
 }
 
 # Friendly aliases so beginners do not need the exact keyword.
@@ -388,11 +609,34 @@ TOPIC_ALIASES = {
     "wi-fi": "public-wifi",
     "public_wifi": "public-wifi",
     "gateway": "router",
+    "postgres": "postgresql",
+    "mongo": "mongodb",
+    "upnp": "ssdp",
+    "bonjour": "mdns",
+    "web-server": "http",
+    "devserver": "dev-server",
+    "bind": "loopback",
+    "bind-scope": "loopback",
+    "port": "ports",
+}
+
+# Every knowledge-base service also answers to its port number, so
+# "explain 23" and "explain 5353" work for beginners who only have
+# the number from a scan finding.
+PORT_TOPICS = {
+    21: "ftp", 22: "ssh", 23: "telnet", 53: "dns", 67: "dhcp",
+    68: "dhcp", 69: "tftp", 80: "http", 123: "ntp", 137: "netbios",
+    139: "smb", 161: "snmp", 443: "https", 445: "smb", 1900: "ssdp",
+    3306: "mysql", 3389: "rdp", 5353: "mdns", 5355: "llmnr",
+    5432: "postgresql", 5900: "vnc", 6379: "redis", 8080: "dev-server",
+    27017: "mongodb",
 }
 
 
 def lookup_topic(name):
     """Return the Topic for ``name`` (case-insensitive, aliases allowed), or None."""
-    key = name.strip().lower()
+    key = name.strip().lower().replace(" ", "-")
     key = TOPIC_ALIASES.get(key, key)
+    if key.isdigit():
+        key = PORT_TOPICS.get(int(key), key)
     return TOPICS.get(key)
