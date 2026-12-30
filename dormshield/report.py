@@ -1,0 +1,229 @@
+"""Report rendering: terminal, HTML, and JSON from the same findings.
+
+No fabricated scores or percentages anywhere - summaries are honest counts:
+"2 things to fix, 3 to check, 2 fine, 3 for info".
+"""
+
+import html
+import json
+import textwrap
+
+from . import __version__
+from .checks import summarize
+
+SEVERITY_ORDER = ["fix", "check", "ok", "info"]
+SEVERITY_LABEL = {
+    "fix": "FIX",
+    "check": "CHECK",
+    "ok": "OK",
+    "info": "INFO",
+}
+SEVERITY_HEADING = {
+    "fix": "Fix these",
+    "check": "Worth checking",
+    "ok": "Looking fine",
+    "info": "Good to know",
+}
+# ANSI colours, used only when output is a terminal (see cli.py).
+SEVERITY_ANSI = {"fix": "31", "check": "33", "ok": "32", "info": "36"}
+
+SAMPLE_BANNER = "SAMPLE DATA - demo scenario, not a real scan of this machine"
+
+
+def summary_line(counts):
+    """One honest sentence of counts."""
+    parts = []
+    if counts["fix"]:
+        parts.append("{} thing{} to fix".format(
+            counts["fix"], "s" if counts["fix"] != 1 else ""))
+    if counts["check"]:
+        parts.append("{} to check".format(counts["check"]))
+    if counts["ok"]:
+        parts.append("{} fine".format(counts["ok"]))
+    if counts["info"]:
+        parts.append("{} for info".format(counts["info"]))
+    if not parts:
+        return "Nothing to report."
+    return ", ".join(parts) + "."
+
+
+def _grouped(findings):
+    """Findings grouped by severity, most serious first."""
+    return [(sev, [f for f in findings if f.severity == sev])
+            for sev in SEVERITY_ORDER]
+
+
+# --------------------------------------------------------------------------
+# Terminal report (readable in 80 columns, colour optional).
+# --------------------------------------------------------------------------
+
+def render_terminal(result, color=False):
+    lines = []
+    lines.append("DormShield {} - dorm network self-audit".format(__version__))
+    lines.append(textwrap.fill(
+        "Checks only your own computer, router, and DNS settings. "
+        "It never scans other people's devices.", width=78))
+    if result.demo:
+        lines.append("")
+        lines.append("*** " + SAMPLE_BANNER + " ***")
+    lines.append("")
+    lines.append("Summary: " + summary_line(summarize(result.findings)))
+    lines.append("How listeners were found: " + result.method + ".")
+
+    for severity, group in _grouped(result.findings):
+        if not group:
+            continue
+        lines.append("")
+        lines.append("== {} ({}) ==".format(SEVERITY_HEADING[severity], len(group)))
+        for finding in group:
+            label = "[{}]".format(SEVERITY_LABEL[severity])
+            if color:
+                label = "\033[{}m{}\033[0m".format(SEVERITY_ANSI[severity], label)
+            lines.append("")
+            lines.append(textwrap.fill(
+                "{} {}".format(label, finding.title),
+                width=78, subsequent_indent=" " * (len(SEVERITY_LABEL[severity]) + 3)))
+            lines.append(textwrap.fill(
+                finding.explanation, width=76,
+                initial_indent="    ", subsequent_indent="    "))
+            if finding.fix:
+                lines.append(textwrap.fill(
+                    "Do: " + finding.fix, width=76,
+                    initial_indent="    ", subsequent_indent="    "))
+
+    lines.append("")
+    lines.append(textwrap.fill(
+        "Tip: run 'python3 -m dormshield explain <topic>' for plain-English "
+        "cards (telnet, smb, rdp, ssh, dns, router, vpn, public-wifi).",
+        width=78))
+    if result.demo:
+        lines.append("Reminder: " + SAMPLE_BANNER + ".")
+    return "\n".join(lines) + "\n"
+
+
+# --------------------------------------------------------------------------
+# JSON report (machine-readable).
+# --------------------------------------------------------------------------
+
+def result_to_dict(result):
+    net = result.network
+    return {
+        "tool": "dormshield",
+        "version": __version__,
+        "demo": result.demo,
+        "sample_data": result.demo,
+        "method": result.method,
+        "summary": summarize(result.findings),
+        "listeners": [
+            {"port": lst.port, "address": lst.address, "scope": lst.scope}
+            for lst in result.listeners
+        ],
+        "network": {
+            "own_ip": net.own_ip,
+            "subnet": net.subnet,
+            "subnet_is_guess": net.subnet_is_guess,
+            "gateway": net.gateway,
+            "gateway_source": net.gateway_source,
+            "gateway_open_ports": net.gateway_open_ports,
+            "dns_servers": net.dns_servers,
+            "dns_works": net.dns_works,
+        },
+        "findings": [
+            {
+                "severity": f.severity,
+                "title": f.title,
+                "explanation": f.explanation,
+                "fix": f.fix,
+            }
+            for f in result.findings
+        ],
+    }
+
+
+def render_json(result):
+    return json.dumps(result_to_dict(result), indent=2) + "\n"
+
+
+# --------------------------------------------------------------------------
+# HTML report (self-contained: inline CSS, no external assets).
+# --------------------------------------------------------------------------
+
+_HTML_CSS = """
+body { font-family: -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+       margin: 0; background: #f4f6f8; color: #1c2733; line-height: 1.55; }
+main { max-width: 760px; margin: 0 auto; padding: 32px 20px 48px; }
+h1 { font-size: 28px; margin: 0 0 4px; }
+.tagline { color: #52616e; margin: 0 0 20px; }
+.sample { background: #fff3cd; border: 2px dashed #b58900; color: #664d03;
+          padding: 12px 16px; border-radius: 8px; font-weight: 700;
+          margin-bottom: 20px; }
+.summary { background: #ffffff; border: 1px solid #d8e0e7; border-radius: 10px;
+           padding: 16px 20px; margin-bottom: 24px; }
+.summary p { margin: 4px 0; }
+h2 { font-size: 19px; margin: 28px 0 12px; }
+.finding { background: #ffffff; border: 1px solid #d8e0e7; border-radius: 10px;
+           padding: 16px 20px; margin-bottom: 12px; }
+.finding h3 { margin: 0 0 8px; font-size: 16px; }
+.finding p { margin: 6px 0; }
+.badge { display: inline-block; font-size: 11px; font-weight: 700;
+         letter-spacing: 0.06em; padding: 2px 8px; border-radius: 999px;
+         color: #ffffff; vertical-align: 2px; margin-right: 8px; }
+.badge-fix { background: #c0392b; }
+.badge-check { background: #d48806; }
+.badge-ok { background: #1e8449; }
+.badge-info { background: #2471a3; }
+.do { background: #eef4fb; border-left: 4px solid #2471a3;
+      padding: 8px 12px; border-radius: 0 6px 6px 0; }
+footer { color: #52616e; font-size: 14px; margin-top: 32px; }
+"""
+
+
+def render_html(result):
+    counts = summarize(result.findings)
+    parts = []
+    parts.append("<!DOCTYPE html>")
+    parts.append('<html lang="en">')
+    parts.append("<head>")
+    parts.append('<meta charset="utf-8">')
+    parts.append('<meta name="viewport" content="width=device-width, initial-scale=1">')
+    title = "DormShield report"
+    if result.demo:
+        title += " (SAMPLE DATA)"
+    parts.append("<title>{}</title>".format(html.escape(title)))
+    parts.append("<style>{}</style>".format(_HTML_CSS))
+    parts.append("</head>")
+    parts.append("<body><main>")
+    parts.append("<h1>DormShield report</h1>")
+    parts.append('<p class="tagline">A self-audit of your own computer, router, '
+                 "and DNS settings. DormShield never scans other people's "
+                 "devices.</p>")
+    if result.demo:
+        parts.append('<div class="sample">{}</div>'.format(
+            html.escape(SAMPLE_BANNER)))
+    parts.append('<section class="summary">')
+    parts.append("<p><strong>Summary:</strong> {}</p>".format(
+        html.escape(summary_line(counts))))
+    parts.append("<p>How listeners were found: {}.</p>".format(
+        html.escape(result.method)))
+    parts.append("</section>")
+
+    for severity, group in _grouped(result.findings):
+        if not group:
+            continue
+        parts.append("<h2>{} ({})</h2>".format(
+            html.escape(SEVERITY_HEADING[severity]), len(group)))
+        for finding in group:
+            parts.append('<article class="finding">')
+            parts.append('<h3><span class="badge badge-{}">{}</span>{}</h3>'.format(
+                severity, SEVERITY_LABEL[severity], html.escape(finding.title)))
+            parts.append("<p>{}</p>".format(html.escape(finding.explanation)))
+            if finding.fix:
+                parts.append('<p class="do"><strong>Do:</strong> {}</p>'.format(
+                    html.escape(finding.fix)))
+            parts.append("</article>")
+
+    parts.append("<footer>Generated by DormShield {}. Counts are honest "
+                 "tallies of findings - no scores, no percentages.</footer>".format(
+                     __version__))
+    parts.append("</main></body></html>")
+    return "\n".join(parts) + "\n"
