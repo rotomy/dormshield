@@ -19,7 +19,7 @@ import shutil
 import socket
 import struct
 import subprocess
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from .knowledge import SERVICES, UDP_SERVICES
 
@@ -176,6 +176,56 @@ def parse_proc_net_tcp(text, ipv6=False):
 def parse_proc_net_udp(text, ipv6=False):
     """Parse /proc/net/udp (or udp6) contents into bound UDP services."""
     return [lst for lst, _ in _parse_proc_net_rows(text, ipv6, "udp")]
+
+
+def map_socket_owners(proc_root="/proc", inodes=None):
+    """Map socket inodes to (pid, program name) on Linux, best effort.
+
+    Walks /proc/<pid>/fd looking for socket:[inode] links. No sudo:
+    other users' processes simply stay unidentified, and the report
+    says so instead of guessing. Program names come from
+    /proc/<pid>/comm, which the kernel truncates to 15 characters.
+    """
+    owners = {}
+    wanted = set(inodes) if inodes is not None else None
+    try:
+        entries = os.listdir(proc_root)
+    except OSError:
+        return owners
+    for entry in entries:
+        if not entry.isdigit():
+            continue
+        fd_dir = os.path.join(proc_root, entry, "fd")
+        try:
+            fds = os.listdir(fd_dir)
+        except OSError:
+            continue  # another user's process, or it just exited
+        matched = []
+        for fd in fds:
+            try:
+                target = os.readlink(os.path.join(fd_dir, fd))
+            except OSError:
+                continue
+            if target.startswith("socket:[") and target.endswith("]"):
+                try:
+                    inode = int(target[8:-1])
+                except ValueError:
+                    continue
+                if wanted is None or inode in wanted:
+                    matched.append(inode)
+        if not matched:
+            continue
+        try:
+            with open(os.path.join(proc_root, entry, "comm"),
+                      encoding="utf-8", errors="replace") as fh:
+                process = fh.read().strip() or None
+        except OSError:
+            process = None
+        for inode in matched:
+            owners.setdefault(inode, (int(entry), process))
+        if wanted is not None and wanted.issubset(owners):
+            break
+    return owners
 
 
 def dedupe_listeners(listeners):
@@ -357,7 +407,7 @@ def collect_listeners(proc_dir="/proc/net", system=None, runner=None,
     runner = runner or _run_command
     which = which or shutil.which
 
-    found = []
+    rows = []
     read_any = False
     for name, ipv6, protocol in (("tcp", False, "tcp"), ("tcp6", True, "tcp"),
                                  ("udp", False, "udp"), ("udp6", True, "udp")):
@@ -368,9 +418,17 @@ def collect_listeners(proc_dir="/proc/net", system=None, runner=None,
         except OSError:
             continue
         read_any = True
-        found.extend(parse_proc_net_tcp(text, ipv6=ipv6) if protocol == "tcp"
-                     else parse_proc_net_udp(text, ipv6=ipv6))
+        rows.extend(_parse_proc_net_rows(text, ipv6, protocol))
     if read_any:
+        owners = map_socket_owners(
+            os.path.dirname(os.path.abspath(proc_dir)),
+            inodes={inode for _, inode in rows})
+        found = []
+        for lst, inode in rows:
+            pid, process = owners.get(inode, (None, None))
+            if pid is not None:
+                lst = replace(lst, pid=pid, process=process)
+            found.append(lst)
         return dedupe_listeners(found), (
             "read from the operating system (/proc), TCP and UDP")
 
@@ -544,7 +602,7 @@ def collect_network(proc_dir="/proc/net", resolv_conf="/etc/resolv.conf"):
 # Turning facts into findings.
 # --------------------------------------------------------------------------
 
-def _listener_finding(lst):
+def _listener_finding_base(lst):
     """One finding for one listening service, TCP or UDP."""
     info = (UDP_SERVICES if lst.protocol == "udp" else SERVICES).get(lst.port)
     port_label = "{}port {}".format(
@@ -590,6 +648,27 @@ def _listener_finding(lst):
         "Find out what it is. If you do not recognise it, close the program "
         "or bind it to 127.0.0.1.",
     )
+
+
+
+def _owner_sentence(lst):
+    """Which program holds this door - or an honest "could not tell"."""
+    if lst.process:
+        pid_note = " (process {})".format(lst.pid) if lst.pid else ""
+        return " The program holding this door is '{}'{}.".format(
+            lst.process, pid_note)
+    if lst.pid:
+        return (" The program holding this door is process {} "
+                "(this system does not show its name here).").format(lst.pid)
+    return (" DormShield could not identify which program holds this door "
+            "- it may belong to the system or another user.")
+
+
+def _listener_finding(lst):
+    """Listener finding plus the which-program answer."""
+    finding = _listener_finding_base(lst)
+    return replace(finding,
+                   explanation=finding.explanation + _owner_sentence(lst))
 
 
 def _network_findings(net):

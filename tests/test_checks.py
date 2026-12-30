@@ -1,6 +1,8 @@
 """Tests for fact collection and findings logic. No real network is touched:
 every input is a fixture string or a hand-built fact object."""
 
+import os
+import tempfile
 import unittest
 
 from dormshield.checks import (
@@ -8,7 +10,9 @@ from dormshield.checks import (
     NetworkInfo,
     build_findings,
     classify_bind,
+    collect_listeners,
     dedupe_listeners,
+    map_socket_owners,
     parse_proc_net_tcp,
     parse_proc_net_udp,
     parse_resolv_conf,
@@ -107,6 +111,57 @@ class TestProcParsing(unittest.TestCase):
              (53, "127.0.0.53", "loopback", "udp"),
              (68, "0.0.0.0", "all", "udp")],
         )
+
+
+class TestProcessOwners(unittest.TestCase):
+    def _fake_proc(self, root):
+        # One process owning the MySQL socket (inode 11111 from PROC_TCP),
+        # one unrelated process, one non-process entry.
+        os.makedirs(os.path.join(root, "net"))
+        with open(os.path.join(root, "net", "tcp"), "w") as fh:
+            fh.write(PROC_TCP)
+        for pid, comm, links in (("4242", "mysqld", ["socket:[11111]"]),
+                                 ("5555", "browser", ["socket:[424242]"])):
+            fd_dir = os.path.join(root, pid, "fd")
+            os.makedirs(fd_dir)
+            with open(os.path.join(root, pid, "comm"), "w") as fh:
+                fh.write(comm + "\n")
+            for i, target in enumerate(links):
+                os.symlink(target, os.path.join(fd_dir, str(i + 3)))
+
+    def test_map_socket_owners_fake_proc(self):
+        with tempfile.TemporaryDirectory() as root:
+            self._fake_proc(root)
+            owners = map_socket_owners(root, inodes={11111, 22222})
+        self.assertEqual(owners, {11111: (4242, "mysqld")})
+
+    def test_collect_attaches_program_name(self):
+        with tempfile.TemporaryDirectory() as root:
+            self._fake_proc(root)
+            listeners, method = collect_listeners(
+                proc_dir=os.path.join(root, "net"), system="Linux",
+                which=lambda name: None)
+        by_port = {lst.port: lst for lst in listeners}
+        self.assertEqual(by_port[3306].process, "mysqld")
+        self.assertEqual(by_port[3306].pid, 4242)
+        # Telnet socket has no visible owner: honest None, not a guess.
+        self.assertIsNone(by_port[23].process)
+        self.assertIn("/proc", method)
+
+    def test_finding_names_the_program(self):
+        findings = build_findings(
+            [Listener(8080, "0.0.0.0", "all", process="python3", pid=2210)],
+            quiet_network())
+        self.assertIn("'python3' (process 2210)", findings[0].explanation)
+
+    def test_finding_pid_only_and_unknown_owner(self):
+        findings = build_findings(
+            [Listener(445, "0.0.0.0", "all", pid=4),
+             Listener(9999, "0.0.0.0", "all")],
+            quiet_network())
+        self.assertIn("process 4", findings[0].explanation)
+        self.assertIn("does not show its name", findings[0].explanation)
+        self.assertIn("could not identify", findings[1].explanation)
 
 
 class TestBindScope(unittest.TestCase):

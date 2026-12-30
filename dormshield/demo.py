@@ -13,21 +13,21 @@ def demo_scan():
     """Build the sample scenario: a typical first-semester dorm laptop."""
     listeners = [
         # Telnet left on from some old tutorial - the headline problem.
-        Listener(23, "0.0.0.0", "all"),
+        Listener(23, "0.0.0.0", "all", process="inetd", pid=812),
         # SSH reachable from the whole floor; fine if the password is strong.
-        Listener(22, "0.0.0.0", "all"),
+        Listener(22, "0.0.0.0", "all", process="sshd", pid=901),
         # File sharing on for a roommate, visible to everyone.
-        Listener(445, "0.0.0.0", "all"),
+        Listener(445, "0.0.0.0", "all", process="smbd", pid=1044),
         # A class-project dev server, bound wide open by default.
-        Listener(8080, "0.0.0.0", "all"),
+        Listener(8080, "0.0.0.0", "all", process="python3", pid=2210),
         # A database done right: loopback only.
-        Listener(3306, "127.0.0.1", "loopback"),
+        Listener(3306, "127.0.0.1", "loopback", process="mysqld", pid=1313),
         # An unrecognised loopback service - normal, informational.
-        Listener(5173, "127.0.0.1", "loopback"),
+        Listener(5173, "127.0.0.1", "loopback", process="node", pid=2401),
         # UPnP discovery announcing the laptop to the whole floor (UDP).
-        Listener(1900, "0.0.0.0", "all", protocol="udp"),
+        Listener(1900, "0.0.0.0", "all", protocol="udp", process="upnpd", pid=640),
         # mDNS/Bonjour - normal Apple device discovery (UDP).
-        Listener(5353, "0.0.0.0", "all", protocol="udp"),
+        Listener(5353, "0.0.0.0", "all", protocol="udp", process="mDNSResponder", pid=321),
     ]
     listeners.sort(key=lambda lst: lst.port)
     network = NetworkInfo(
