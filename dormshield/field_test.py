@@ -224,6 +224,11 @@ def write_field_test(path, **kwargs):
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     output = "dormshield-field-test.txt"
+    if argv in (["--help"], ["-h"]):
+        print("Usage: python3 scripts/field_test.py [--output PATH]")
+        print("Captures real OS output plus a full DormShield scan into "
+              "one redacted text file to paste back.")
+        return 0
     if argv[:1] == ["--output"] and len(argv) == 2:
         output = argv[1]
     elif argv:

@@ -1,0 +1,191 @@
+$ python3 -m dormshield scan --demo dorm
+DormShield 1.2.0 - dorm network self-audit
+Checks only your own computer, router, and DNS settings. It never scans other
+people's devices.
+
+*** SAMPLE DATA - demo scenario, not a real scan of this machine ***
+
+Overall posture: Needs attention - 2 fixes pending.
+Summary: 2 things to fix, 4 to check, 2 fine, 4 for info.
+How listeners were found: sample data (no real machine was checked).
+
+Confidence notes (what this scan could not verify):
+- This is the 'dorm' sample scenario. No real machine was checked; run without
+  --demo to audit this computer.
+
+== Fix these (2) ==
+
+[FIX] Telnet (old remote login) (port 23) is reachable from your whole network
+    Telnet is the ancestor of SSH: it lets someone log in to this computer
+    remotely. It is bound to 0.0.0.0, so everyone on your dorm network can
+    reach it. Telnet sends everything, including your password, as plain
+    readable text. On a dorm network that is an open invitation. The program
+    holding this door is 'inetd' (process 812).
+    Do: Turn Telnet off completely. Use SSH instead - it does the same job
+    with encryption.
+
+[FIX] SMB file sharing (port 445) is reachable from your whole network
+    SMB is how Windows-style file and printer sharing works. It is bound to
+    0.0.0.0, so everyone on your dorm network can reach it. SMB has a long
+    history of serious security holes - the WannaCry worm spread through it.
+    On a dorm network, hundreds of strangers' computers can knock on this
+    door. The program holding this door is 'smbd' (process 1044).
+    Do: Turn off file sharing if you do not use it. If you need it, share
+    only specific folders, require a password, and keep your system updated.
+
+== Worth checking (4) ==
+
+[CHECK] SSH (remote login) (port 22) is reachable from your whole network
+    SSH lets you log in to this computer from another computer and run
+    commands. It is bound to 0.0.0.0, so everyone on your dorm network can
+    reach it. SSH itself is well encrypted, but every student on the network
+    can now try to guess your password, all day, every day. The program
+    holding this door is 'sshd' (process 901).
+    Do: If you do not log in from other devices, turn SSH off. If you keep
+    it, use a long password or, better, key-based login, and disable
+    password login.
+
+[CHECK] SSDP / UPnP discovery (UDP port 1900) is reachable from your whole
+        network
+    SSDP is how devices announce themselves for UPnP - media servers, smart
+    TVs, game consoles, and routers finding each other automatically. It is
+    bound to 0.0.0.0, so everyone on your dorm network can reach it. It
+    broadcasts what your device is to the whole dorm network. Worse, UPnP on
+    routers can open ports into your devices without asking you. The program
+    holding this door is 'upnpd' (process 640).
+    Do: If you do not use media sharing or device discovery, turn UPnP/SSDP
+    off in the app or device settings. On your own router, disabling UPnP is
+    a good default.
+
+[CHECK] HTTP on port 8080 (dev web server) (port 8080) is reachable from your
+        whole network
+    Port 8080 is the usual home of development web servers - class projects,
+    test sites, and app backends. It is bound to 0.0.0.0, so everyone on
+    your dorm network can reach it. Dev servers are built for convenience,
+    not safety: they often show error pages with file paths, accept uploads,
+    or have no login at all. Yours is visible to the dorm. The program
+    holding this door is 'python3' (process 2210).
+    Do: Bind your dev server to 127.0.0.1 (for example --host 127.0.0.1)
+    while you work, and stop it when you are done.
+
+[CHECK] Your router admin page is reachable over plain HTTP
+    The admin page at 192.168.1.1 answers on an unencrypted port. The
+    password you type there crosses the dorm network readable by anyone
+    listening.
+    Do: Prefer the router's HTTPS admin page if it has one, use a long
+    unique admin password, and never use the factory default (like
+    admin/admin).
+
+== Looking fine (2) ==
+
+[OK] MySQL database (port 3306) is only reachable from this computer
+    MySQL is a database - it stores structured data for apps and websites.
+    It is bound to 127.0.0.1, so only this computer can reach it. This is
+    the safe way to run it. The program holding this door is 'mysqld'
+    (process 1313).
+    Do: No action needed. Keep it bound to loopback unless you deliberately
+    need it from other devices.
+
+[OK] DNS resolution works
+    Your resolver answered a test lookup, so name resolution is functioning.
+    A well-known public resolver (1.1.1.1) gave a matching answer to the
+    same test lookup, which is a good sign nobody is rewriting your DNS.
+
+== Good to know (4) ==
+
+[INFO] Something is listening on port 5173, loopback only
+    DormShield does not recognise this service, but it is bound to
+    127.0.0.1, so only this computer can reach it. Loopback-only services
+    are normally fine - many apps use them internally. The program holding
+    this door is 'node' (process 2401).
+    Do: No action needed unless you do not recognise the program.
+
+[INFO] mDNS / Bonjour (device discovery) (UDP port 5353) is reachable from
+       your whole network
+    mDNS lets devices find each other by name without a server - AirPlay,
+    printers, and file sharing on Apple devices all use it. It is bound to
+    0.0.0.0, so everyone on your dorm network can reach it. It announces
+    your device name and the services you offer to everyone on the dorm
+    network. That is normal for Apple devices, but worth knowing: your
+    laptop is introducing itself to the floor. The program holding this door
+    is 'mDNSResponder' (process 321).
+    Do: No action needed on a Mac - this is built in. If you do not use
+    AirPlay or sharing features, turning those off reduces what is
+    announced.
+
+[INFO] Your address on this network is 192.168.1.42
+    Your computer is 192.168.1.42 on subnet 192.168.1.0/24. Your router
+    (gateway) is at 192.168.1.1.
+
+[INFO] DNS is provided by Google (8.8.8.8)
+    Your lookups go to Google's public resolver instead of the dorm
+    network's. Google can see which site names you look up; the dorm network
+    cannot.
+    Do: No action needed - this is a common, deliberate choice.
+
+Tip: run 'python3 -m dormshield explain <topic>' for plain-English cards - try
+telnet, smb, mdns, loopback, or any port number from a finding above, like
+'explain 5353'.
+Reminder: SAMPLE DATA - demo scenario, not a real scan of this machine.
+
+$ python3 -m dormshield community --demo
+DormShield community summary - shared dorm exposure
+Built only from exports each student chose to share. Nobody scanned anybody
+else's device.
+*** SAMPLE DATA - demo exports, not real students ***
+
+3 students shared a scan. Across the group: 6 things to fix, 11 to check, 7
+fine, 10 for info.
+2 of 3 have something to fix; 2 have something to check.
+
+== Each student ==
+- Roommate A (dorm sample): Needs attention - 2 fixes pending. (2 things to
+  fix, 4 to check, 2 fine, 4 for info)
+- Roommate B (IoT sample): Needs attention - 4 fixes pending. (4 things to
+  fix, 7 to check, 1 fine, 2 for info)
+- Roommate C (locked sample): Looking quiet - no fixes or checks pending. (4
+  fine, 4 for info)
+
+== Shared patterns (flagged doors, most shared first) ==
+- [CHECK] Your router admin page is reachable over plain HTTP - flagged for 2
+  of 3 (Roommate A (dorm sample), Roommate B (IoT sample))
+- [FIX] SMB file sharing (port 445) is reachable from your whole network -
+  flagged for 2 of 3 (Roommate A (dorm sample), Roommate B (IoT sample))
+- [CHECK] HTTP on port 8080 (dev web server) (port 8080) is reachable from
+  your whole network - flagged for 2 of 3 (Roommate A (dorm sample), Roommate
+  B (IoT sample))
+- [CHECK] SSDP / UPnP discovery (UDP port 1900) is reachable from your whole
+  network - flagged for 2 of 3 (Roommate A (dorm sample), Roommate B (IoT
+  sample))
+- [CHECK] DNS answers differ between resolvers - flagged for 1 of 3 (Roommate
+  B (IoT sample))
+- [CHECK] DNS is provided by an unfamiliar server (45.90.28.53) - flagged for
+  1 of 3 (Roommate B (IoT sample))
+- [FIX] Your router accepts Telnet logins (port 23) - flagged for 1 of 3
+  (Roommate B (IoT sample))
+- [FIX] SMB file sharing (old port) (port 139) is reachable from your whole
+  network - flagged for 1 of 3 (Roommate B (IoT sample))
+- [CHECK] SSH (remote login) (port 22) is reachable from your whole network -
+  flagged for 1 of 3 (Roommate A (dorm sample))
+- [FIX] Telnet (old remote login) (port 23) is reachable from your whole
+  network - flagged for 1 of 3 (Roommate A (dorm sample))
+- [CHECK] Unknown service on port 7000 is reachable from your whole network -
+  flagged for 1 of 3 (Roommate B (IoT sample))
+- [CHECK] Unknown service on port 8008 is reachable from your whole network -
+  flagged for 1 of 3 (Roommate B (IoT sample))
+- [FIX] SNMP (device management) (UDP port 161) is reachable from your whole
+  network - flagged for 1 of 3 (Roommate B (IoT sample))
+
+== Worth fixing together ==
+- File sharing is exposed on more than one machine. Agree as a floor: sharing
+  off by default, or password-protected folders only.
+- Telnet is still alive somewhere in the group. It sends passwords as plain
+  text - help whoever owns it turn it off and use SSH.
+- Dev servers are reachable beyond their owners' laptops. Bind class projects
+  to 127.0.0.1 unless the floor really needs them.
+- Router admin pages answer over plain HTTP. Whoever owns the router: long
+  unique admin password, HTTPS admin if offered.
+- A router accepts Telnet logins. That is a whole-network problem, not one
+  person's - disable it on the router.
+- DNS answers differ between resolvers for someone. Compare notes on who set
+  that resolver; agree on a known one if nobody chose it.

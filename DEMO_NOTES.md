@@ -5,9 +5,14 @@ the video understanding one idea - *who can reach the services on my
 computer?* - and believing a beginner could act on it.
 
 Setup before recording: terminal with a large font, repo cloned, a browser
-tab ready for the HTML report. Optional but powerful: start a throwaway dev
-server bound to all interfaces (`python3 -m http.server 8080`) so the live
-scan has one real finding to fix on camera.
+tab ready for the HTML report. FIRST, on the actual MacBook: run
+`python3 scripts/field_test.py`, paste the capture back for parser
+fixes, and only film after a real scan on the Mac behaves (Smart R1's
+top decision - the demo machine is the biggest technical risk).
+Optional but powerful: start a throwaway dev server bound to all
+interfaces (`python3 -m http.server 8080`) so the live scan has one real
+finding to fix on camera. Save the before state:
+`python3 -m dormshield scan --save before.json`.
 
 ## Flow
 
@@ -37,13 +42,19 @@ announcing the laptop to the floor (CHECK) next to mDNS labelled normal
 which is which". Then the OK database bound to loopback ("same kind of
 service, bound the safe way - that's the whole lesson").
 
-**1:40-2:05 - Apply one fix, re-scan.**
+**1:40-2:05 - Apply one fix, verify it.**
 Stop the dev server (Ctrl-C) or restart it bound to loopback
-(`python3 -m http.server 8080 --bind 127.0.0.1`). Re-run the live scan.
-The finding flips from CHECK to OK. "One flag. That's the fix DormShield
-suggested, and now only my computer can reach it."
+(`python3 -m http.server 8080 --bind 127.0.0.1`). Then
+`python3 -m dormshield verify before.json` - the flagged dev server
+reads FIXED on camera. "One flag. That's the fix DormShield suggested,
+and verify proves it landed - audit, fix, confirm." If time allows,
+`scan --diff before.json` shows the counts moving.
 
-**2:05-2:25 - HTML report + explain.**
+**2:05-2:25 - Community + HTML report + explain.**
+`python3 -m dormshield community --demo` - "roommates each audit their
+own machine and share the export; nobody scans anybody, but the floor
+gets one shared picture and fixes worth doing together. That's the
+community half of student life." Then the HTML report and explain:
 `python3 -m dormshield scan --demo --html report.html`, open it in the
 browser: same findings, shareable with a roommate or RA. Then
 `python3 -m dormshield explain 5353` - "every scary word in the report
@@ -53,9 +64,9 @@ right from the finding."
 **2:25-2:45 - Close.**
 Recap the boundary and the lesson: "You can't control the 200 strangers.
 You can control what your computer offers them." Mention: Python standard
-library only, zero dependencies, no sudo, 58 tests, MIT license,
-Linux/macOS/Windows listener reading (lsof/netstat parsers
-fixture-tested; first real Mac run is the field test - say so). End on the
+library only, zero dependencies, no sudo, 94 tests, MIT license,
+Linux/macOS/Windows listener reading (say honestly whether the Mac
+field test has happened by filming day). End on the
 repo URL.
 
 ## Recording tips

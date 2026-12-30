@@ -14,6 +14,19 @@ security scores, no percentages. Just honest counts: "2 things to fix,
 Built for **Cosmo Hacks** (theme: *Tech for Student or Community Life*),
 College+ division.
 
+## Why this fits the theme
+
+Student life now runs on shared networks nobody chose: dorm Wi-Fi with
+hundreds of strangers, apartment routers with factory passwords, class
+projects bound to every interface by default. DormShield is built for
+exactly that life. It audits the one machine a student actually controls,
+teaches bind scope and DNS in plain English instead of jargon, refuses to
+scan neighbours (consent is a feature, not a footnote), and - through the
+`community` command - turns roommates' voluntary self-audits into a
+shared picture of the floor's exposure and a short list of fixes worth
+doing together. Student life is the setting; community life is the
+mechanism.
+
 ## The boundary: it never scans other people
 
 Most network tools scan *other* devices. DormShield deliberately does not.
@@ -53,8 +66,13 @@ cd dormshield
 
 python3 -m dormshield scan            # audit this computer
 python3 -m dormshield scan --demo     # sample dorm scenario (labelled SAMPLE DATA)
+python3 -m dormshield scan --demo iot # IoT-heavy apartment sample
+python3 -m dormshield scan --demo locked  # locked-down laptop sample
 python3 -m dormshield scan --html report.html   # also write an HTML report
-python3 -m dormshield scan --json     # machine-readable output
+python3 -m dormshield scan --save before.json   # save an export for later
+python3 -m dormshield verify before.json        # re-check flagged items
+python3 -m dormshield scan --diff before.json   # what changed since then?
+python3 -m dormshield community --demo          # shared-dorm summary (sample)
 python3 -m dormshield explain telnet  # plain-English explainer cards
 ```
 
@@ -85,26 +103,68 @@ any port number from a finding: `python3 -m dormshield explain 5353`.
    Telnet open on the router (a serious finding)? HTTPS-only is the goal.
 4. **Your DNS settings.** Who provides your DNS - your router, a well-known
    public resolver (named: Cloudflare, Google, Quad9, OpenDNS), or an
-   unfamiliar server worth questioning - and whether resolution works.
+   unfamiliar server worth questioning - whether resolution works, and a
+   second-signal check: the same test name asked of a well-known public
+   resolver, with differing answers reported carefully (CDNs and network
+   filtering can differ innocently; hijacking looks the same, so it is
+   flagged as worth a look, never as an accusation).
 
 Findings are grouped **FIX / CHECK / OK / INFO**, each with an explanation
-and a concrete next step.
+and a concrete next step. Every report opens with a non-numeric posture
+line ("Needs attention - 2 fixes pending") and inline **confidence
+notes**: what the scan could not verify on this OS, stated in the output
+itself rather than buried here.
+
+## Fix it, then prove it: verify and diff
+
+```sh
+python3 -m dormshield scan --save before.json   # before fixing anything
+# ... turn Telnet off, bind the dev server to loopback ...
+python3 -m dormshield verify before.json        # fixed / improved / still open
+python3 -m dormshield scan --diff before.json   # "2 fixes -> 0 fixes"
+```
+
+`verify` re-checks only the items the saved scan flagged, so the loop is
+audit -> fix -> confirm, not audit -> forget.
+
+## Community: roommates, voluntarily
+
+```sh
+# Each student runs this on their own machine and shares the file:
+python3 -m dormshield scan --save my-scan.json
+# Then anyone can merge the exports:
+python3 -m dormshield community --labels Alex,Sam,Jo alex.json sam.json jo.json
+```
+
+The summary shows shared patterns ("SMB file sharing flagged for 2 of
+3"), per-student posture, and fixes worth doing together. Nobody scans
+anybody: exports are voluntary, labels are chosen by the people sharing,
+and the output talks about patterns, not rankings. Try it with
+`community --demo` (three labelled sample exports).
 
 ## Sample output
 
-Real output from `python3 -m dormshield scan --demo` (the demo runs a
+Real output from `python3 -m dormshield scan --demo dorm` (the demo runs a
 fictional first-semester dorm laptop through the exact same pipeline as a
-real scan, and labels itself SAMPLE DATA everywhere):
+real scan, and labels itself SAMPLE DATA everywhere). Full terminal
+transcript: [docs/demo-transcript.txt](docs/demo-transcript.txt).
+Generated HTML report: [docs/demo-report.html](docs/demo-report.html)
+(open it in a browser; it is self-contained, no external assets).
 
 ```
-DormShield 1.1.0 - dorm network self-audit
+DormShield 1.2.0 - dorm network self-audit
 Checks only your own computer, router, and DNS settings. It never scans other
 people's devices.
 
 *** SAMPLE DATA - demo scenario, not a real scan of this machine ***
 
+Overall posture: Needs attention - 2 fixes pending.
 Summary: 2 things to fix, 4 to check, 2 fine, 4 for info.
 How listeners were found: sample data (no real machine was checked).
+
+Confidence notes (what this scan could not verify):
+- This is the 'dorm' sample scenario. No real machine was checked; run without
+  --demo to audit this computer.
 
 == Fix these (2) ==
 
@@ -122,7 +182,7 @@ How listeners were found: sample data (no real machine was checked).
     0.0.0.0, so everyone on your dorm network can reach it. SMB has a long
     history of serious security holes - the WannaCry worm spread through it.
     On a dorm network, hundreds of strangers' computers can knock on this
-    door.
+    door. The program holding this door is 'smbd' (process 1044).
     Do: Turn off file sharing if you do not use it. If you need it, share
     only specific folders, require a password, and keep your system updated.
 ```
@@ -130,6 +190,12 @@ How listeners were found: sample data (no real machine was checked).
 ## Honest limits
 
 - **macOS/Windows parsers are fixture-tested, not yet field-tested.**
+  A one-command field-test kit now exists for exactly this:
+  `python3 scripts/field_test.py` on a real Mac captures the actual
+  `lsof` output, routing/DNS facts, and a full scan into one redacted
+  text file (usernames, home path, hostname, MAC addresses removed).
+  Reviewed captures dropped into `tests/fixtures/` are replayed through
+  the parsers by the test suite automatically.
   Listening services are read from `/proc` on Linux (exact, instant),
   parsed from `lsof` output on macOS, and from `netstat -ano` on Windows.
   The lsof/netstat parsers are unit-tested against recorded sample output
@@ -156,20 +222,31 @@ How listeners were found: sample data (no real machine was checked).
 - **DormShield sees exposure, not exploitation.** It tells you which doors
   are open and why they matter. It does not test passwords, check patch
   levels, or judge whether a service is configured well inside.
+- **The DNS second signal can disagree innocently.** CDNs answer
+  differently by location and some dorm networks block or rewrite
+  outside DNS. Differing answers are reported as "worth a look" with
+  those explanations attached, never as proof of hijacking.
+- **Community summaries trust the exports.** DormShield cannot verify a
+  shared export really came from that student's machine, and exports
+  contain open ports and program names - share them with people you
+  trust, and use labels you are comfortable with.
 - **It cannot fix things for you.** Every finding ends with a concrete step
   *you* take - deliberately. Understanding the fix is the point.
 
 ## Development
 
 ```sh
-python3 -m unittest discover   # 58 tests, no network touched
+python3 -m unittest discover   # 94 tests, no network touched
 ```
 
-Tests use fixture data for `/proc`, `lsof`, and `netstat` parsing,
-bind-scope classification, UDP findings, process-owner mapping against a
-fake `/proc` tree, explain-card coverage for every knowledge-base
-service, DNS/router findings, all three report formats, and the CLI.
-The demo scenario doubles as an end-to-end fixture.
+Tests use fixture data for `/proc`, `lsof`, and `netstat` parsing
+(including malformed, truncated, localized, and permission-denied
+output), bind-scope classification, UDP findings, process-owner mapping
+against a fake `/proc` tree, explain-card coverage for every
+knowledge-base service, DNS/router findings and the second-signal
+comparison, verify/diff/community over saved exports, field-test
+capture redaction and fixture replay, all three report formats, and the
+CLI. The three demo scenarios double as end-to-end fixtures.
 
 ## AI-use disclosure
 
