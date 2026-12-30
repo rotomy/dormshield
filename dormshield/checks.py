@@ -1,0 +1,602 @@
+"""DormShield checks: collect facts about your own machine and network,
+then turn them into plain-English findings.
+
+Ethical boundary, by design: DormShield only ever looks at
+  * services listening on YOUR computer,
+  * YOUR router/gateway (a handful of well-known admin ports),
+  * YOUR DNS settings.
+It never scans other people's devices.
+
+Collection and judgement are separate steps. ``collect_*`` functions gather
+raw facts; ``build_findings`` turns facts into findings. The demo mode feeds
+fictional facts through the exact same ``build_findings`` pipeline.
+"""
+
+import ipaddress
+import os
+import socket
+import struct
+from dataclasses import dataclass, field
+
+from .knowledge import SERVICES
+
+# Ports DormShield probes on 127.0.0.1 when /proc is unavailable (for example
+# on macOS), and the admin ports it probes on your own gateway.
+COMMON_PORTS = sorted(SERVICES.keys())
+GATEWAY_PORTS = [80, 443, 8080, 23]
+SOCKET_TIMEOUT = 0.6  # seconds; keeps a full scan to a few seconds
+
+# Well-known public DNS resolvers, so the report can name who runs yours.
+KNOWN_RESOLVERS = {
+    "1.1.1.1": "Cloudflare",
+    "1.0.0.1": "Cloudflare",
+    "8.8.8.8": "Google",
+    "8.8.4.4": "Google",
+    "9.9.9.9": "Quad9",
+    "149.112.112.112": "Quad9",
+    "208.67.222.222": "OpenDNS",
+    "208.67.220.220": "OpenDNS",
+}
+
+
+@dataclass(frozen=True)
+class Listener:
+    """One TCP service listening on this computer."""
+
+    port: int
+    address: str  # bind address as text, e.g. "127.0.0.1" or "0.0.0.0"
+    scope: str  # "loopback", "all", or "network"
+
+
+@dataclass
+class NetworkInfo:
+    """Facts about your own connection: address, gateway, DNS."""
+
+    own_ip: str = None
+    subnet: str = None  # e.g. "192.168.1.0/24"
+    subnet_is_guess: bool = False
+    gateway: str = None
+    gateway_source: str = None  # "routing table" or "guess"
+    gateway_open_ports: list = field(default_factory=list)  # None = not probed
+    dns_servers: list = field(default_factory=list)
+    dns_works: bool = None  # True / False / None = could not test
+
+
+@dataclass(frozen=True)
+class Finding:
+    """One thing DormShield noticed, explained for a beginner."""
+
+    severity: str  # "fix", "check", "ok", or "info"
+    title: str
+    explanation: str
+    fix: str = ""  # concrete next step; empty when nothing to do
+
+
+@dataclass
+class ScanResult:
+    """Everything one scan produced, ready for any report format."""
+
+    listeners: list
+    network: NetworkInfo
+    findings: list
+    demo: bool = False
+    method: str = ""  # how listeners were found, in plain words
+
+
+# --------------------------------------------------------------------------
+# Bind scope: the core teaching moment.
+# --------------------------------------------------------------------------
+
+def classify_bind(address):
+    """Classify a bind address: who can reach a service bound to it?
+
+    "loopback" - only this computer (127.0.0.1, ::1)
+    "all"      - every network interface (0.0.0.0, ::), so the whole dorm
+    "network"  - one specific network address, so the dorm can reach it too
+    """
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return "network"
+    if ip.is_loopback:
+        return "loopback"
+    if ip.is_unspecified:
+        return "all"
+    return "network"
+
+
+SCOPE_PLAIN = {
+    "loopback": "only this computer can reach it",
+    "all": "everyone on your dorm network can reach it",
+    "network": "everyone on your dorm network can reach it",
+}
+
+
+# --------------------------------------------------------------------------
+# Reading listening services from /proc (Linux, no privileges needed).
+# --------------------------------------------------------------------------
+
+def _hex_ipv4(hex_ip):
+    """Decode a /proc/net/tcp IPv4 address (little-endian hex)."""
+    raw = bytes.fromhex(hex_ip)
+    return str(ipaddress.IPv4Address(raw[::-1]))
+
+
+def _hex_ipv6(hex_ip):
+    """Decode a /proc/net/tcp6 IPv6 address (four little-endian words)."""
+    raw = b"".join(bytes.fromhex(hex_ip[i:i + 8])[::-1] for i in range(0, 32, 8))
+    return str(ipaddress.IPv6Address(raw))
+
+
+def parse_proc_net_tcp(text, ipv6=False):
+    """Parse /proc/net/tcp (or tcp6) contents into listening services.
+
+    Only state 0A (LISTEN) rows count. Malformed lines are skipped, never
+    fatal - a partial answer beats a traceback.
+    """
+    listeners = []
+    for line in text.splitlines()[1:]:  # first line is a header
+        parts = line.split()
+        if len(parts) < 4:
+            continue
+        local, state = parts[1], parts[3]
+        if state != "0A":
+            continue
+        hex_ip, _, hex_port = local.partition(":")
+        try:
+            port = int(hex_port, 16)
+            address = _hex_ipv6(hex_ip) if ipv6 else _hex_ipv4(hex_ip)
+        except ValueError:
+            continue
+        listeners.append(Listener(port, address, classify_bind(address)))
+    return listeners
+
+
+def dedupe_listeners(listeners):
+    """Collapse duplicates: same port+scope over IPv4 and IPv6 is one door.
+
+    If a port listens on both loopback and all interfaces, the wider
+    exposure wins - that is the one that matters.
+    """
+    rank = {"loopback": 0, "network": 1, "all": 2}
+    best = {}
+    for lst in listeners:
+        current = best.get(lst.port)
+        if current is None or rank[lst.scope] > rank[current.scope]:
+            best[lst.port] = lst
+    return [best[port] for port in sorted(best)]
+
+
+def probe_ports(host, ports, timeout=SOCKET_TIMEOUT):
+    """Return which of ``ports`` accept a TCP connection on ``host``.
+
+    Used only for 127.0.0.1 (your own computer) and your own gateway.
+    """
+    open_ports = []
+    for port in ports:
+        try:
+            with socket.create_connection((host, port), timeout=timeout):
+                open_ports.append(port)
+        except OSError:
+            pass  # refused or timed out: not open, which is fine
+    return open_ports
+
+
+def collect_listeners(proc_dir="/proc/net"):
+    """Find listening TCP services on this computer.
+
+    Prefers /proc (instant, sees every port, no privileges). Falls back to
+    probing a curated list of common ports on 127.0.0.1 - that fallback can
+    only see loopback, so it understates exposure; the method string says so.
+    Returns (listeners, method_in_plain_words).
+    """
+    found = []
+    read_any = False
+    for name, ipv6 in (("tcp", False), ("tcp6", True)):
+        path = os.path.join(proc_dir, name)
+        try:
+            with open(path, "r", encoding="ascii", errors="replace") as fh:
+                text = fh.read()
+        except OSError:
+            continue
+        read_any = True
+        found.extend(parse_proc_net_tcp(text, ipv6=ipv6))
+    if read_any:
+        return dedupe_listeners(found), "read from the operating system (/proc)"
+    open_ports = probe_ports("127.0.0.1", COMMON_PORTS)
+    listeners = [Listener(p, "127.0.0.1", "loopback") for p in open_ports]
+    return listeners, (
+        "probed common ports on 127.0.0.1 only (no /proc on this system), "
+        "so network-facing services may be missed"
+    )
+
+
+# --------------------------------------------------------------------------
+# Your own network basics: address, gateway, DNS.
+# --------------------------------------------------------------------------
+
+def parse_resolv_conf(text):
+    """Extract nameserver addresses from /etc/resolv.conf contents."""
+    servers = []
+    for line in text.splitlines():
+        line = line.split("#", 1)[0].split(";", 1)[0].strip()
+        parts = line.split()
+        if len(parts) >= 2 and parts[0] == "nameserver":
+            servers.append(parts[1])
+    return servers
+
+
+def parse_route(text):
+    """Parse /proc/net/route contents.
+
+    Returns (gateway, subnet_mask) as dotted strings, either possibly None.
+    The default route (destination 00000000) names the gateway; the local
+    subnet route (gateway 00000000) names the mask.
+    """
+    gateway = None
+    mask = None
+    for line in text.splitlines()[1:]:
+        parts = line.split()
+        if len(parts) < 8:
+            continue
+        destination, gw, netmask = parts[1], parts[2], parts[7]
+        try:
+            if destination == "00000000" and gw != "00000000" and gateway is None:
+                gateway = _hex_ipv4(gw)
+            elif gw == "00000000" and destination != "00000000" and mask is None:
+                mask = _hex_ipv4(netmask)
+        except ValueError:
+            continue
+    return gateway, mask
+
+
+def own_ip_address():
+    """This computer's address on the local network, or None if offline.
+
+    Uses the UDP 'connect' trick: it asks the OS which interface would be
+    used, without sending any traffic.
+    """
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.connect(("192.0.2.1", 9))  # TEST-NET-1, never actually contacted
+        return sock.getsockname()[0]
+    except OSError:
+        return None
+    finally:
+        sock.close()
+
+
+def dns_resolution_works(server, timeout=1.0):
+    """Ask ``server`` to resolve example.com; True/False, None if untestable.
+
+    Sends one small, ordinary DNS query to your own configured resolver -
+    the same question your browser asks all day.
+    """
+    if not server:
+        return None
+    query = _build_dns_query("example.com")
+    family = socket.AF_INET6 if ":" in server else socket.AF_INET
+    sock = socket.socket(family, socket.SOCK_DGRAM)
+    sock.settimeout(timeout)
+    try:
+        sock.sendto(query, (server, 53))
+        data, _ = sock.recvfrom(2048)
+    except OSError:
+        return False
+    finally:
+        sock.close()
+    if len(data) < 12:
+        return False
+    rcode = data[3] & 0x0F
+    answers = struct.unpack(">H", data[6:8])[0]
+    return rcode == 0 and answers > 0
+
+
+def _build_dns_query(name):
+    """Build a minimal DNS A-record query packet for ``name``."""
+    header = struct.pack(">HHHHHH", 0xD05E, 0x0100, 1, 0, 0, 0)
+    question = b""
+    for label in name.split("."):
+        question += bytes([len(label)]) + label.encode("ascii")
+    question += b"\x00" + struct.pack(">HH", 1, 1)  # type A, class IN
+    return header + question
+
+
+def collect_network(proc_dir="/proc/net", resolv_conf="/etc/resolv.conf"):
+    """Gather facts about your own connection. Never raises for expected
+    conditions (no network, missing files) - missing facts stay None and
+    the findings explain them in plain English."""
+    net = NetworkInfo()
+    net.own_ip = own_ip_address()
+
+    gateway, mask = None, None
+    try:
+        with open(os.path.join(proc_dir, "route"), encoding="ascii",
+                  errors="replace") as fh:
+            gateway, mask = parse_route(fh.read())
+    except OSError:
+        pass
+
+    if net.own_ip:
+        if mask:
+            net.subnet = str(ipaddress.ip_network(
+                "{}/{}".format(net.own_ip, mask), strict=False))
+        else:
+            # No routing table to read: /24 is the common home/dorm size,
+            # but say it is a guess rather than pretending certainty.
+            net.subnet = str(ipaddress.ip_network(net.own_ip + "/24", strict=False))
+            net.subnet_is_guess = True
+        if gateway:
+            net.gateway, net.gateway_source = gateway, "routing table"
+        else:
+            net.gateway = str(ipaddress.ip_network(
+                net.own_ip + "/24", strict=False).network_address + 1)
+            net.gateway_source = "guess"
+
+    if net.gateway:
+        net.gateway_open_ports = probe_ports(net.gateway, GATEWAY_PORTS)
+
+    try:
+        with open(resolv_conf, encoding="ascii", errors="replace") as fh:
+            net.dns_servers = parse_resolv_conf(fh.read())
+    except OSError:
+        net.dns_servers = []
+
+    if net.dns_servers:
+        net.dns_works = dns_resolution_works(net.dns_servers[0])
+    return net
+
+
+# --------------------------------------------------------------------------
+# Turning facts into findings.
+# --------------------------------------------------------------------------
+
+def _listener_finding(lst):
+    """One finding for one listening service."""
+    info = SERVICES.get(lst.port)
+    if lst.scope == "loopback":
+        if info:
+            return Finding(
+                "ok",
+                "{} (port {}) is only reachable from this computer".format(
+                    info.name, lst.port),
+                "{} It is bound to {}, so {}. This is the safe way to run it.".format(
+                    info.what, lst.address, SCOPE_PLAIN[lst.scope]),
+                "No action needed. Keep it bound to loopback unless you "
+                "deliberately need it from other devices.",
+            )
+        return Finding(
+            "info",
+            "Something is listening on port {}, loopback only".format(lst.port),
+            "DormShield does not recognise this service, but it is bound to {}, "
+            "so {}. Loopback-only services are normally fine - many apps use "
+            "them internally.".format(lst.address, SCOPE_PLAIN[lst.scope]),
+            "No action needed unless you do not recognise the program. "
+            "On Linux, 'ss -tlnp' shows which program owns each port.",
+        )
+    # Reachable from the network: the dorm can knock on this door.
+    if info:
+        return Finding(
+            info.severity_exposed,
+            "{} (port {}) is reachable from your whole network".format(
+                info.name, lst.port),
+            "{} It is bound to {}, so {}. {}".format(
+                info.what, lst.address, SCOPE_PLAIN[lst.scope], info.why),
+            info.fix,
+        )
+    return Finding(
+        "check",
+        "Unknown service on port {} is reachable from your whole network".format(
+            lst.port),
+        "Something on this computer is listening on port {}, bound to {}, so {}. "
+        "DormShield does not know what it is - and a service you cannot name is "
+        "a service you cannot vouch for.".format(
+            lst.port, lst.address, SCOPE_PLAIN[lst.scope]),
+        "Find out what it is: on Linux run 'ss -tlnp' and look for :{}. "
+        "If you do not recognise it, close the program or bind it to 127.0.0.1.".format(
+            lst.port),
+    )
+
+
+def _network_findings(net):
+    """Findings about your address, gateway, and DNS settings."""
+    findings = []
+
+    if net.own_ip is None:
+        findings.append(Finding(
+            "info",
+            "No local network connection detected",
+            "DormShield could not find this computer's address on a local "
+            "network. You may be offline, or on a connection type it cannot "
+            "see. The service checks above still apply.",
+            "Connect to your dorm or home network and run the scan again "
+            "for the full picture.",
+        ))
+    else:
+        subnet_note = " (subnet size is a guess - no routing table to read)" \
+            if net.subnet_is_guess else ""
+        gateway_note = ""
+        if net.gateway_source == "guess":
+            gateway_note = " The gateway address is a guess (the usual .1 address)."
+        findings.append(Finding(
+            "info",
+            "Your address on this network is {}".format(net.own_ip),
+            "Your computer is {} on subnet {}{}. Your router (gateway) is at "
+            "{}.{}".format(net.own_ip, net.subnet, subnet_note,
+                           net.gateway, gateway_note),
+            "",
+        ))
+
+    # Gateway admin exposure - your own router only.
+    if net.gateway and net.gateway_open_ports is not None:
+        open_ports = net.gateway_open_ports
+        if 23 in open_ports:
+            findings.append(Finding(
+                "fix",
+                "Your router accepts Telnet logins (port 23)",
+                "Telnet sends the router admin password as plain text. Anyone "
+                "on the dorm network who captures it owns your router - and "
+                "can redirect everyone's traffic.",
+                "Log in to the router admin page and disable Telnet. Use the "
+                "HTTPS admin page or SSH instead.",
+            ))
+        if 80 in open_ports or 8080 in open_ports:
+            findings.append(Finding(
+                "check",
+                "Your router admin page is reachable over plain HTTP",
+                "The admin page at {} answers on an unencrypted port. The "
+                "password you type there crosses the dorm network readable "
+                "by anyone listening.".format(net.gateway),
+                "Prefer the router's HTTPS admin page if it has one, use a "
+                "long unique admin password, and never use the factory "
+                "default (like admin/admin).",
+            ))
+        if open_ports == [443]:
+            findings.append(Finding(
+                "ok",
+                "Your router admin page uses HTTPS only",
+                "The gateway at {} answered only on port 443, the encrypted "
+                "admin page. That is the right way to manage a router.".format(
+                    net.gateway),
+                "Keep the admin password long and unique, and install "
+                "firmware updates when offered.",
+            ))
+        if not open_ports:
+            findings.append(Finding(
+                "info",
+                "No router admin page answered at {}".format(net.gateway),
+                "None of the usual admin ports (80, 443, 8080, 23) answered "
+                "on your gateway. That can be good - admin access may be "
+                "restricted - or the gateway address may be different on "
+                "this network.",
+                "If this is your own router, check its admin settings from "
+                "its manual or app. On dorm-managed Wi-Fi, there is nothing "
+                "for you to change here.",
+            ))
+
+    # DNS settings.
+    if not net.dns_servers:
+        findings.append(Finding(
+            "check",
+            "No DNS servers found in your settings",
+            "DormShield could not find any DNS resolver configured on this "
+            "computer. Without DNS, names like example.com cannot be turned "
+            "into addresses, so browsing would fail.",
+            "Check your network connection. On most systems, reconnecting "
+            "to Wi-Fi restores DNS settings automatically.",
+        ))
+    else:
+        for server in net.dns_servers:
+            findings.append(_dns_server_finding(server))
+        if net.dns_works is True:
+            findings.append(Finding(
+                "ok",
+                "DNS resolution works",
+                "Your resolver answered a test lookup, so name resolution "
+                "is functioning.",
+                "",
+            ))
+        elif net.dns_works is False:
+            findings.append(Finding(
+                "check",
+                "DNS resolution did not answer",
+                "DormShield asked your first DNS server ({}) to resolve a "
+                "test name and got no useful answer. Browsing may fail or "
+                "feel broken even though Wi-Fi looks connected.".format(
+                    net.dns_servers[0]),
+                "Try reconnecting to Wi-Fi. If it persists, set a well-known "
+                "resolver such as 1.1.1.1 (Cloudflare) or 8.8.8.8 (Google) "
+                "in your network settings.",
+            ))
+    return findings
+
+
+def _dns_server_finding(server):
+    """Explain one configured DNS resolver in plain English."""
+    try:
+        ip = ipaddress.ip_address(server)
+    except ValueError:
+        return Finding(
+            "check",
+            "Unusual DNS server entry: {}".format(server),
+            "This does not look like a normal DNS server address.",
+            "Check your network settings; a normal entry looks like "
+            "192.168.1.1 or 1.1.1.1.",
+        )
+    if ip.is_loopback:
+        return Finding(
+            "info",
+            "DNS goes through a resolver on this computer ({})".format(server),
+            "A local resolver (often from a VPN or privacy tool) answers "
+            "your lookups. That is a deliberate setup on most machines.",
+            "No action needed if you installed it on purpose.",
+        )
+    if ip.is_private:
+        return Finding(
+            "info",
+            "DNS is provided by your local network ({})".format(server),
+            "Your router or dorm network answers DNS lookups. That is the "
+            "normal default. It also means the network operator can see "
+            "which site names you look up (HTTPS still protects page "
+            "contents).",
+            "Fine for everyday use. For more privacy on shared networks, "
+            "use a VPN or a well-known public resolver.",
+        )
+    provider = KNOWN_RESOLVERS.get(server)
+    if provider:
+        return Finding(
+            "info",
+            "DNS is provided by {} ({})".format(provider, server),
+            "Your lookups go to {}'s public resolver instead of the dorm "
+            "network's. {} can see which site names you look up; the dorm "
+            "network cannot.".format(provider, provider),
+            "No action needed - this is a common, deliberate choice.",
+        )
+    return Finding(
+        "check",
+        "DNS is provided by an unfamiliar server ({})".format(server),
+        "Your lookups go to a public server DormShield does not recognise. "
+        "Whoever runs it can see which sites you look up, and a malicious "
+        "resolver can send you to fake sites.",
+        "If you did not set this yourself, change DNS to your router's "
+        "default or a well-known resolver such as 1.1.1.1 or 8.8.8.8.",
+    )
+
+
+def build_findings(listeners, network):
+    """Turn collected facts into findings. Used for real and demo scans."""
+    findings = []
+    if listeners:
+        findings.extend(_listener_finding(lst) for lst in listeners)
+    else:
+        findings.append(Finding(
+            "ok",
+            "No services are listening on this computer",
+            "Nothing on this computer is accepting network connections. "
+            "That is the quietest, safest starting point - there are no "
+            "doors for the dorm network to knock on.",
+            "No action needed.",
+        ))
+    findings.extend(_network_findings(network))
+    return findings
+
+
+def summarize(findings):
+    """Honest counts by severity. No scores, no percentages."""
+    counts = {"fix": 0, "check": 0, "ok": 0, "info": 0}
+    for finding in findings:
+        counts[finding.severity] = counts.get(finding.severity, 0) + 1
+    return counts
+
+
+def run_scan():
+    """Collect real facts about this machine and build findings."""
+    listeners, method = collect_listeners()
+    network = collect_network()
+    return ScanResult(
+        listeners=listeners,
+        network=network,
+        findings=build_findings(listeners, network),
+        demo=False,
+        method=method,
+    )
