@@ -1,0 +1,57 @@
+DormShield field test capture
+Generated: 2026-12-29T00:00:00Z
+System: Darwin 24.0.0
+Python: 3.12.0
+
+Usernames, home path, hostname, and MAC addresses are redacted.
+IP addresses, open ports, and program names remain - review this
+file before sharing it publicly.
+
+===== SECTION: sw-vers =====
+$ sw_vers
+exit code: 0
+--- stdout ---
+ProductName:		macOS
+ProductVersion:		15.0
+BuildVersion:		24A335
+===== END SECTION: sw-vers =====
+
+===== SECTION: lsof-tcp =====
+$ lsof -nP -iTCP -sTCP:LISTEN
+exit code: 0
+--- stdout ---
+COMMAND     PID   USER   FD   TYPE             DEVICE SIZE/OFF NODE NAME
+rapportd    456 <user>   12u  IPv4 0x8f3a1b2c      0t0  TCP *:49152 (LISTEN)
+ControlCe   789 <user>    9u  IPv4 0x8f3a1c3d      0t0  TCP *:7000 (LISTEN)
+mysqld     1024 <user>   21u  IPv4 0x8f3a1d4e      0t0  TCP 127.0.0.1:3306 (LISTEN)
+===== END SECTION: lsof-tcp =====
+
+===== SECTION: lsof-udp =====
+$ lsof -nP -iUDP
+exit code: 0
+--- stdout ---
+COMMAND     PID   USER   FD   TYPE             DEVICE SIZE/OFF NODE NAME
+mDNSRespo   321   _mdnsresponder    7u  IPv4 0x8f3a2071      0t0  UDP *:5353
+===== END SECTION: lsof-udp =====
+
+===== SECTION: route-default =====
+$ route -n get default
+exit code: 0
+--- stdout ---
+   route to: default
+destination: default
+       mask: default
+    gateway: 192.168.1.1
+  interface: en0
+===== END SECTION: route-default =====
+
+===== SECTION: scutil-dns =====
+$ scutil --dns
+exit code: 0
+--- stdout ---
+DNS configuration
+
+resolver #1
+  nameserver[0] : 192.168.1.1
+  if_index : 14 (en0)
+===== END SECTION: scutil-dns =====

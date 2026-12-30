@@ -356,3 +356,19 @@ class TestConfigParsing(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestProcHardening(unittest.TestCase):
+    def test_malformed_proc_rows_are_skipped(self):
+        text = (
+            "  sl  local_address rem_address   st tx_queue rx_queue tr "
+            "tm->when retrnsmt   uid  timeout inode\n"
+            # Bad hex, bad length, port 0, port too large, negative inode.
+            "   0: ZZZZZZZZ:0017 00000000:0000 0A 0 0 0 0 0 111 1 0 0 0\n"
+            "   1: 0100:0017 00000000:0000 0A 0 0 0 0 0 111 1 0 0 0\n"
+            "   2: 00000000:0000 00000000:0000 0A 0 0 0 0 0 111 1 0 0 0\n"
+            "   3: 00000000:1FFFF 00000000:0000 0A 0 0 0 0 0 111 1 0 0 0\n"
+            "   4: 00000000:0017 00000000:0000 0A 0 0 0 0 0 -5 1 0 0 0\n"
+            "   5: 00000000:0017 00000000:0000 0A 0 0 0 0 0 111 1 0 0 0\n"
+        )
+        self.assertEqual([lst.port for lst in parse_proc_net_tcp(text)], [23])

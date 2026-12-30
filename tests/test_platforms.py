@@ -6,6 +6,9 @@ import os
 import tempfile
 import unittest
 
+from unittest import mock
+
+from dormshield import checks
 from dormshield.checks import collect_listeners, parse_lsof, parse_netstat
 
 # Recorded-style macOS `lsof -nP -iTCP -sTCP:LISTEN` output: a wildcard
@@ -124,3 +127,77 @@ class TestCollectFallbackChain(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestParserHardening(unittest.TestCase):
+    """Negative paths: malformed OS output must skip rows, never crash,
+    and never invent a listener that is not there."""
+
+    def test_lsof_garbage_empty_and_truncated(self):
+        self.assertEqual(parse_lsof(""), [])
+        self.assertEqual(parse_lsof("COMMAND PID USER\n"), [])
+        self.assertEqual(parse_lsof("only three tokens\n"), [])
+        text = (
+            "COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME\n"
+            "broken notapid user 3u IPv4 0x0 0t0 TCP *:notaport (LISTEN)\n"
+            "broken 12 user 3u IPv4 0x0 0t0 TCP *:99999 (LISTEN)\n"
+            "broken 12 user 3u IPv4 0x0 0t0 TCP [::1 (LISTEN)\n"
+            "okd 34 user 3u IPv4 0x0 0t0 TCP *:8080 (LISTEN)\n"
+        )
+        self.assertEqual([lst.port for lst in parse_lsof(text)], [8080])
+
+    def test_lsof_service_names_and_localhost(self):
+        text = (
+            "COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME\n"
+            "httpd 10 user 3u IPv4 0x0 0t0 TCP *:http (LISTEN)\n"
+            "mysqld 11 user 3u IPv4 0x0 0t0 TCP localhost:mysql (LISTEN)\n"
+        )
+        listeners = parse_lsof(text)
+        self.assertEqual([(lst.port, lst.scope) for lst in listeners],
+                         [(80, "all"), (3306, "loopback")])
+
+    def test_lsof_localized_state_and_known_non_listen(self):
+        text = (
+            "COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME\n"
+            "sshd 10 root 3u IPv4 0x0 0t0 TCP *:22 (ECOUTE)\n"
+            "curl 11 user 3u IPv4 0x0 0t0 TCP 192.168.1.42:50000 (ESTABLISHED)\n"
+        )
+        self.assertEqual([lst.port for lst in parse_lsof(text)], [22])
+
+    def test_lsof_permission_denied_partial_output(self):
+        # lsof exits nonzero when some processes are inaccessible but
+        # still prints the rows it could see; those rows still count.
+        text = (
+            "COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME\n"
+            "mysqld 11 user 3u IPv4 0x0 0t0 TCP 127.0.0.1:3306 (LISTEN)\n"
+        )
+        self.assertEqual(len(parse_lsof(text)), 1)
+
+    def test_netstat_garbage_localized_and_service_names(self):
+        self.assertEqual(parse_netstat(""), [])
+        text = (
+            "Active Connections\n"
+            "  Proto  Local Address  Foreign Address  State  PID\n"
+            "  TCP    0.0.0.0:http   0.0.0.0:0        ABHOEREN  1234\n"
+            "  TCP    0.0.0.0:99999  0.0.0.0:0        LISTENING 1234\n"
+            "  TCP    broken         also-broken      LISTENING nope\n"
+            "  UDP    0.0.0.0:mdns   *:*                        3210\n"
+        )
+        listeners = parse_netstat(text)
+        self.assertEqual([(lst.protocol, lst.port) for lst in listeners],
+                         [("tcp", 80), ("udp", 5353)])
+
+    def test_empty_lsof_output_falls_back_instead_of_claiming_clean(self):
+        # Completely empty stdout means the tool failed (permission,
+        # missing binary); DormShield must not report "no listeners"
+        # as if the machine were verified quiet.
+        def fake_runner(command):
+            return ""
+
+        with tempfile.TemporaryDirectory() as empty, \
+                mock.patch.object(checks, "probe_ports", return_value=[]):
+            listeners, method = collect_listeners(
+                proc_dir=empty, system="Darwin", runner=fake_runner,
+                which=lambda name: None)
+        self.assertEqual(listeners, [])
+        self.assertIn("probed common ports", method)

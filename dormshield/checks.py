@@ -124,12 +124,16 @@ SCOPE_PLAIN = {
 
 def _hex_ipv4(hex_ip):
     """Decode a /proc/net/tcp IPv4 address (little-endian hex)."""
+    if len(hex_ip) != 8:
+        raise ValueError("bad IPv4 hex length")
     raw = bytes.fromhex(hex_ip)
     return str(ipaddress.IPv4Address(raw[::-1]))
 
 
 def _hex_ipv6(hex_ip):
     """Decode a /proc/net/tcp6 IPv6 address (four little-endian words)."""
+    if len(hex_ip) != 32:
+        raise ValueError("bad IPv6 hex length")
     raw = b"".join(bytes.fromhex(hex_ip[i:i + 8])[::-1] for i in range(0, 32, 8))
     return str(ipaddress.IPv6Address(raw))
 
@@ -162,6 +166,8 @@ def _parse_proc_net_rows(text, ipv6=False, protocol="tcp"):
             address = _hex_ipv6(hex_ip) if ipv6 else _hex_ipv4(hex_ip)
             inode = int(parts[9])
         except ValueError:
+            continue
+        if not 0 < port < 65536 or inode < 0:
             continue
         rows.append((Listener(port, address, classify_bind(address),
                               protocol=protocol), inode))
@@ -266,6 +272,20 @@ def probe_ports(host, ports, timeout=SOCKET_TIMEOUT):
 # against recorded sample output even on a Linux build machine.
 # --------------------------------------------------------------------------
 
+# Service names appear when lsof/netstat run without numeric flags
+# (or in field-test captures from other tools). Map the common ones so a
+# name is still a door DormShield can explain, not a skipped row.
+SERVICE_NAME_PORTS = {
+    "ftp": 21, "ssh": 22, "telnet": 23, "domain": 53, "http": 80,
+    "https": 443, "microsoft-ds": 445, "mysql": 3306,
+    "ms-wbt-server": 3389, "postgresql": 5432, "vnc": 5900,
+    "redis": 6379, "http-proxy": 8080, "mongodb": 27017,
+    "bootps": 67, "bootpc": 68, "tftp": 69, "ntp": 123,
+    "netbios-ns": 137, "snmp": 161, "ssdp": 1900, "mdns": 5353,
+    "llmnr": 5355,
+}
+
+
 def _split_host_port(name, ipv6_hint=False):
     """Split an lsof/netstat NAME field into (address, port) or None.
 
@@ -286,10 +306,14 @@ def _split_host_port(name, ipv6_hint=False):
             return None
     if address == "*":
         address = "::" if ipv6_hint else "0.0.0.0"
+    elif address.lower() == "localhost":
+        address = "127.0.0.1"
     try:
         port = int(port_text)
     except ValueError:
-        return None
+        port = SERVICE_NAME_PORTS.get(port_text.lower())
+        if port is None:
+            return None
     if not 0 < port < 65536:
         return None
     return address, port
@@ -323,8 +347,13 @@ def parse_lsof(text):
         state = ""
         if node_index + 2 < len(parts):
             state = parts[node_index + 2].strip("()")
-        if protocol == "tcp" and state != "LISTEN":
+        if protocol == "tcp" and state in (
+                "ESTABLISHED", "SYN_SENT", "SYN_RECEIVED", "FIN_WAIT_1",
+                "FIN_WAIT_2", "TIME_WAIT", "CLOSE_WAIT", "CLOSING",
+                "LAST_ACK", "CLOSED"):
             continue
+        # A TCP row with no "->" peer is a listening door even when the
+        # state word is localized or missing (field-test hardening).
         parsed = _split_host_port(name, ipv6_hint="IPv6" in parts)
         if parsed is None:
             continue
@@ -350,12 +379,17 @@ def parse_netstat(text):
     listeners = []
     for line in text.splitlines():
         parts = line.split()
-        if len(parts) < 4 or parts[0] not in ("TCP", "UDP"):
+        if len(parts) < 4 or parts[0].upper() not in ("TCP", "UDP"):
             continue
         protocol = parts[0].lower()
         local, foreign = parts[1], parts[2]
         if protocol == "tcp":
-            if len(parts) < 5 or parts[3] != "LISTENING":
+            if len(parts) < 5:
+                continue
+            # LISTENING is localized on some Windows installs; a wildcard
+            # foreign address is the locale-proof sign of a listener.
+            if parts[3] != "LISTENING" and foreign not in (
+                    "0.0.0.0:0", "[::]:0", "*:*"):
                 continue
             pid_text = parts[4]
         else:
@@ -383,7 +417,7 @@ def _run_command(command):
     """
     try:
         proc = subprocess.run(command, capture_output=True, text=True,
-                              timeout=10)
+                              errors="replace", timeout=10)
     except (OSError, subprocess.TimeoutExpired):
         return None
     if proc.returncode != 0 and not proc.stdout:
@@ -434,10 +468,10 @@ def collect_listeners(proc_dir="/proc/net", system=None, runner=None,
 
     if system == "Darwin" or which("lsof"):
         output = runner(["lsof", "-nP", "-iTCP", "-sTCP:LISTEN"])
-        if output is not None:
+        if output:
             listeners = parse_lsof(output)
             udp_output = runner(["lsof", "-nP", "-iUDP"])
-            if udp_output is not None:
+            if udp_output:
                 listeners.extend(parse_lsof(udp_output))
                 method = ("read from the operating system (lsof), TCP and "
                           "UDP, so bind scope and program names are real")
@@ -448,7 +482,7 @@ def collect_listeners(proc_dir="/proc/net", system=None, runner=None,
 
     if system == "Windows":
         output = runner(["netstat", "-ano"])
-        if output is not None:
+        if output:
             return dedupe_listeners(parse_netstat(output)), (
                 "read from the operating system (netstat), TCP and UDP, so "
                 "bind scope is real; program names are not shown by netstat"
