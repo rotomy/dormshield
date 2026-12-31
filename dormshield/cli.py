@@ -5,6 +5,7 @@ Commands:
   verify     re-check only what a saved scan flagged
   community  merge roommates' voluntary exports into a shared summary
   explain    plain-English cards about common network topics
+  fix-guide  read-only, OS-specific steps to fix a finding yourself
 
 DormShield only ever checks your own machine and your own gateway.
 It never scans other people's devices - that boundary is built into
@@ -31,6 +32,12 @@ from .history import (
     verify_scan,
     verify_to_dict,
 )
+from .fix_guide import (
+    OS_NAMES,
+    available_fix_guides,
+    lookup_fix_guide,
+    render_fix_guide,
+)
 from .knowledge import TOPICS, lookup_topic
 from .report import render_html, render_json, render_terminal, result_to_dict
 
@@ -53,6 +60,8 @@ def build_parser():
             "  python3 -m dormshield verify before.json  re-check flagged items\n"
             "  python3 -m dormshield community --demo    shared-dorm summary\n"
             "  python3 -m dormshield explain telnet  learn what Telnet is\n"
+            "  python3 -m dormshield fix-guide telnet  steps to turn it off\n"
+            "  python3 -m dormshield community --demo-diff  dorm before/after\n"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -146,6 +155,23 @@ def build_parser():
         ),
     )
     explain.add_argument("topic", help="topic to explain, e.g. telnet")
+
+    fix_guide = sub.add_parser(
+        "fix-guide",
+        help="read-only steps to fix a finding, per operating system",
+        description=(
+            "Print an exact, ordered walkthrough for fixing one common "
+            "finding on macOS, Windows, and Linux. DormShield changes "
+            "nothing: it prints the steps and you run or click them "
+            "yourself. Guides: " + ", ".join(available_fix_guides()) +
+            " (aliases and port numbers work too, e.g. fix-guide 2375)."
+        ),
+    )
+    fix_guide.add_argument(
+        "finding", help="finding or topic to fix, e.g. telnet, smb, 2375")
+    fix_guide.add_argument(
+        "--os", choices=("all",) + OS_NAMES, default="all",
+        help="show steps for one operating system only (default: all)")
 
     return parser
 
@@ -305,6 +331,23 @@ def _cmd_explain(args):
     return 0
 
 
+def _cmd_fix_guide(args):
+    guide = lookup_fix_guide(args.finding)
+    if guide is None:
+        print("DormShield does not have a fix guide for '{}' yet.".format(
+            args.finding), file=sys.stderr)
+        print("Available fix guides: " + ", ".join(available_fix_guides()),
+              file=sys.stderr)
+        print("Port numbers work too, e.g.: "
+              "python3 -m dormshield fix-guide 2375", file=sys.stderr)
+        print("For the plain-English card instead: "
+              "python3 -m dormshield explain {}".format(args.finding),
+              file=sys.stderr)
+        return 2
+    sys.stdout.write(render_fix_guide(guide, os_name=args.os))
+    return 0
+
+
 def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -316,6 +359,8 @@ def main(argv=None):
         return _cmd_community(args)
     if args.command == "explain":
         return _cmd_explain(args)
+    if args.command == "fix-guide":
+        return _cmd_fix_guide(args)
     parser.print_help()
     return 0
 
