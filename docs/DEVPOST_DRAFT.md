@@ -121,11 +121,10 @@ repository.
 - Explain cards for every known service, reachable by topic, alias, or
   port number.
 - A verified single-file zipapp build for easy sharing.
-- A substantial automated test suite covering parsers, malformed OS
-  output, findings, DNS comparison, firewall evidence, saved-scan
-  history, community merging, reports, CLI behaviour, field-test
-  redaction/replay, and the zipapp. [Update the exact test count from
-  the final submission build.]
+- 111 automated tests covering parsers, malformed OS output, findings,
+  DNS comparison, firewall evidence, saved-scan history, community
+  merging, reports, CLI behaviour, field-test redaction/replay, and
+  the zipapp. [Re-check the count on the final submission build.]
 
 ## What we learned
 

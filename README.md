@@ -9,7 +9,7 @@ own router, and your own DNS settings, then explains every finding the way a
 helpful friend would - what it is, why it matters on a shared network, and
 one concrete thing to do about it. No jargon without an explanation, no fake
 security scores, no percentages. Just honest counts: "2 things to fix,
-3 to check, 2 fine."
+4 to check, 3 fine."
 
 Built for **Cosmo Hacks** (theme: *Tech for Student or Community Life*),
 College+ division.
@@ -174,14 +174,14 @@ Generated HTML report: [docs/demo-report.html](docs/demo-report.html)
 (open it in a browser; it is self-contained, no external assets).
 
 ```
-DormShield 1.2.0 - dorm network self-audit
+DormShield 1.3.0 - dorm network self-audit
 Checks only your own computer, router, and DNS settings. It never scans other
 people's devices.
 
 *** SAMPLE DATA - demo scenario, not a real scan of this machine ***
 
 Overall posture: Needs attention - 2 fixes pending.
-Summary: 2 things to fix, 4 to check, 2 fine, 4 for info.
+Summary: 2 things to fix, 4 to check, 3 fine, 4 for info.
 How listeners were found: sample data (no real machine was checked).
 
 Confidence notes (what this scan could not verify):
@@ -266,7 +266,7 @@ Confidence notes (what this scan could not verify):
 ## Development
 
 ```sh
-python3 -m unittest discover   # 94 tests, no network touched
+python3 -m unittest discover   # 111 tests, no network touched
 ```
 
 Tests use fixture data for `/proc`, `lsof`, and `netstat` parsing
@@ -274,9 +274,10 @@ Tests use fixture data for `/proc`, `lsof`, and `netstat` parsing
 output), bind-scope classification, UDP findings, process-owner mapping
 against a fake `/proc` tree, explain-card coverage for every
 knowledge-base service, DNS/router findings and the second-signal
-comparison, verify/diff/community over saved exports, field-test
-capture redaction and fixture replay, all three report formats, and the
-CLI. The three demo scenarios double as end-to-end fixtures.
+comparison, firewall parsers/collectors/findings, verify/diff/community
+over saved exports, field-test capture redaction and fixture replay, all
+three report formats, the CLI, and the single-file zipapp build. The
+three demo scenarios double as end-to-end fixtures.
 
 ## AI-use disclosure
 

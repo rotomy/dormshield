@@ -55,6 +55,10 @@ def _stage_package(staging):
     copied.append(root_main)
     for path in copied:
         os.utime(path, (FIXED_MTIME, FIXED_MTIME))
+    # Directory entries are packed too; fix their timestamps as well
+    # so rebuilds from the same source stay byte-identical.
+    os.utime(package, (FIXED_MTIME, FIXED_MTIME))
+    os.utime(staging, (FIXED_MTIME, FIXED_MTIME))
     return copied
 
 
