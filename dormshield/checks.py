@@ -195,6 +195,15 @@ def _parse_proc_net_rows(text, ipv6=False, protocol="tcp"):
             if state != "07" or not remote.endswith(":0000"):
                 continue
         hex_ip, _, hex_port = local.partition(":")
+        # Strict shapes: /proc writes exactly 4 hex digits of port and a
+        # decimal inode. Loose int() parsing would accept "19" (a
+        # truncated 14E9), "+1A", or "1_0" and invent a listener the
+        # kernel never reported. (Found by the parser fuzz tests.)
+        if len(hex_port) != 4 or not all(
+                c in "0123456789abcdefABCDEF" for c in hex_port):
+            continue
+        if not parts[9].isascii() or not parts[9].isdigit():
+            continue
         try:
             port = int(hex_port, 16)
             address = _hex_ipv6(hex_ip) if ipv6 else _hex_ipv4(hex_ip)
@@ -344,9 +353,21 @@ def _split_host_port(name, ipv6_hint=False):
         address = "::" if ipv6_hint else "0.0.0.0"
     elif address.lower() == "localhost":
         address = "127.0.0.1"
+    # DormShield always asks the OS for numeric output (lsof -nP,
+    # netstat -ano), so a real row's address is an IP literal. Anything
+    # else - a mutated 999.999.999.999, a stray hostname - is not a
+    # door we can honestly report, so the row is skipped, never
+    # dressed up as a listener. (Found by the parser fuzz tests.)
     try:
-        port = int(port_text)
+        ipaddress.ip_address(address)
     except ValueError:
+        return None
+    if port_text.isascii() and port_text.isdigit():
+        port = int(port_text)
+    else:
+        # Not plain digits: only a known service name counts. Loose
+        # int() parsing would accept "19_0" as port 190 and invent a
+        # listener. (Found by the parser fuzz tests.)
         port = SERVICE_NAME_PORTS.get(port_text.lower())
         if port is None:
             return None
@@ -394,10 +415,8 @@ def parse_lsof(text):
         if parsed is None:
             continue
         address, port = parsed
-        try:
-            pid = int(pid_text)
-        except ValueError:
-            pid = None
+        pid = int(pid_text) if pid_text.isascii() \
+            and pid_text.isdigit() else None
         listeners.append(Listener(port, address, classify_bind(address),
                                   protocol=protocol, process=command,
                                   pid=pid))
@@ -436,10 +455,8 @@ def parse_netstat(text):
         if parsed is None:
             continue
         address, port = parsed
-        try:
-            pid = int(pid_text)
-        except ValueError:
-            pid = None
+        pid = int(pid_text) if pid_text.isascii() \
+            and pid_text.isdigit() else None
         listeners.append(Listener(port, address, classify_bind(address),
                                   protocol=protocol, pid=pid))
     return listeners
