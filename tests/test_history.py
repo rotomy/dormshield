@@ -5,10 +5,12 @@ import unittest
 
 from dormshield.demo import demo_scan
 from dormshield.history import (
+    community_diff,
     community_summary,
     diff_scans,
     infer_finding_key,
     load_scan_data,
+    render_community_diff_text,
     render_community_text,
     render_diff_text,
     render_verify_text,
@@ -108,6 +110,67 @@ class TestCommunity(unittest.TestCase):
     def test_needs_two_participants(self):
         with self.assertRaises(ValueError):
             community_summary([("Solo", export("dorm"))])
+
+
+class TestCommunityDiff(unittest.TestCase):
+    def test_demo_snapshot_movement_and_patterns(self):
+        before = [("A", export("dorm")), ("B", export("iot")),
+                  ("C", export("locked"))]
+        after = [("A", export("locked")), ("B", export("dorm")),
+                 ("C", export("locked"))]
+        diff = community_diff(before, after)
+        self.assertEqual(diff["before_totals"]["fix"], 7)
+        self.assertEqual(diff["after_totals"]["fix"], 2)
+        movement = {s["label"]: s["movement"] for s in diff["students"]}
+        self.assertEqual(movement, {"A": "improved", "B": "improved",
+                                    "C": "unchanged"})
+        statuses = {p["key"]: p["status"] for p in diff["patterns"]}
+        # Router Telnet and the off firewall existed only in B's IoT
+        # snapshot; SMB 445 is still flagged for B afterwards.
+        self.assertEqual(statuses["gateway:telnet"], "resolved")
+        self.assertEqual(statuses["firewall:state"], "resolved")
+        self.assertEqual(statuses["listener:tcp:445"], "still-flagged")
+        smb = [p for p in diff["patterns"]
+               if p["key"] == "listener:tcp:445"][0]
+        self.assertEqual((smb["before_count"], smb["after_count"]), (2, 1))
+        self.assertTrue(diff["sample_data"])
+        text = render_community_diff_text(diff)
+        self.assertIn("7 fixes -> 2 fixes", text)
+        self.assertIn("Patterns resolved group-wide", text)
+        self.assertIn("SAMPLE DATA", text)
+        for line in text.splitlines():
+            self.assertLessEqual(len(line), 80, line)
+
+    def test_new_patterns_and_worse_movement(self):
+        before = [("A", export("locked")), ("B", export("locked"))]
+        after = [("A", export("dorm")), ("B", export("locked"))]
+        diff = community_diff(before, after)
+        self.assertEqual(diff["students"][0]["movement"], "worse")
+        self.assertTrue(any(p["status"] == "new"
+                            for p in diff["patterns"]))
+        self.assertIn("Patterns newly flagged",
+                      render_community_diff_text(diff))
+
+    def test_joined_and_left_reported_not_dropped(self):
+        before = [("A", export("dorm")), ("B", export("iot"))]
+        after = [("A", export("locked")), ("D", export("locked"))]
+        diff = community_diff(before, after)
+        self.assertEqual(diff["joined"], ["D"])
+        self.assertEqual(diff["left"], ["B"])
+        text = render_community_diff_text(diff)
+        self.assertIn("Joined since the first snapshot: D", text)
+        self.assertIn("Shared only in the first snapshot: B", text)
+
+    def test_no_matching_labels_and_duplicate_labels_rejected(self):
+        with self.assertRaises(ValueError):
+            community_diff([("A", export("dorm")), ("B", export("iot"))],
+                           [("X", export("dorm")), ("Y", export("iot"))])
+        with self.assertRaises(ValueError):
+            community_diff([("A", export("dorm")), ("A", export("iot"))],
+                           [("A", export("dorm")), ("B", export("iot"))])
+        with self.assertRaises(ValueError):
+            community_diff([("A", export("dorm"))],
+                           [("A", export("dorm")), ("B", export("iot"))])
 
 
 if __name__ == "__main__":

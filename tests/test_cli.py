@@ -123,6 +123,41 @@ class TestCli(unittest.TestCase):
             self.assertEqual(code, 2)
             self.assertIn("at least two", err)
 
+    def test_community_demo_diff_and_files(self):
+        code, out, _ = run_cli(["community", "--demo-diff"])
+        self.assertEqual(code, 0)
+        self.assertIn("community snapshot", out)
+        self.assertIn("7 fixes -> 2 fixes", out)
+        self.assertIn("SAMPLE DATA", out)
+        code, out, _ = run_cli(["community", "--demo-diff", "--json"])
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out)["after_totals"]["fix"], 2)
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = {}
+            for name, scenario in (("a1", "dorm"), ("b1", "iot"),
+                                   ("a2", "locked"), ("b2", "dorm")):
+                path = os.path.join(tmp, name + ".json")
+                run_cli(["scan", "--demo", scenario, "--save", path])
+                paths[name] = path
+            code, out, _ = run_cli(
+                ["community", "--labels", "Alex,Sam",
+                 "--before", paths["a1"], paths["b1"],
+                 "--after", paths["a2"], paths["b2"]])
+            self.assertEqual(code, 0)
+            self.assertIn("Alex: improved", out)
+            # Half a diff, and a label count that cannot match both
+            # sets, are polite errors - not tracebacks.
+            code, _, err = run_cli(
+                ["community", "--before", paths["a1"], paths["b1"]])
+            self.assertEqual(code, 2)
+            self.assertIn("both --before and --after", err)
+            code, _, err = run_cli(
+                ["community", "--labels", "Alex",
+                 "--before", paths["a1"], paths["b1"],
+                 "--after", paths["a2"], paths["b2"]])
+            self.assertEqual(code, 2)
+            self.assertIn("--labels needs one name per export", err)
+
     def test_no_command_prints_help(self):
         code, out, _ = run_cli([])
         self.assertEqual(code, 0)

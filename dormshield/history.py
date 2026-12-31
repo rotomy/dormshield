@@ -400,3 +400,164 @@ def render_community_text(summary):
         lines.append("")
         lines.append("Nothing flagged in any shared scan. Quiet floor.")
     return "\n".join(lines) + "\n"
+
+
+# --------------------------------------------------------------------------
+# Community snapshot-over-time: group diff between two sets of exports.
+# --------------------------------------------------------------------------
+
+def _participants_by_label(participants, which):
+    by_label = {}
+    for label, data in participants:
+        if label in by_label:
+            raise ValueError(
+                "{} snapshot has two exports labelled {!r}; labels must "
+                "be unique so students can be matched over time".format(
+                    which, label))
+        by_label[label] = data
+    return by_label
+
+
+def community_diff(before, after):
+    """Group-level before/after diff between two community snapshots.
+
+    ``before`` and ``after`` are [(label, scan_data), ...] sets of
+    voluntary exports, matched by label: the same student sharing a
+    fresh export next week is how a floor proves it got quieter.
+    Students present in only one snapshot are reported as joined/left
+    rather than silently dropped, and at least one label must match -
+    otherwise there is nothing honest to compare.
+    """
+    before_by_label = _participants_by_label(before, "before")
+    after_by_label = _participants_by_label(after, "after")
+    # community_summary validates the >=2 rule for each snapshot.
+    before_summary = community_summary(before)
+    after_summary = community_summary(after)
+    continuing = [label for label, _ in before if label in after_by_label]
+    if not continuing:
+        raise ValueError(
+            "no label appears in both snapshots, so no student can be "
+            "matched over time; use the same --labels for both sets")
+    left = [label for label, _ in before if label not in after_by_label]
+    joined = [label for label, _ in after if label not in before_by_label]
+
+    students = []
+    for label in continuing:
+        old_counts = _counts(before_by_label[label])
+        new_counts = _counts(after_by_label[label])
+        old_flagged = (old_counts["fix"], old_counts["check"])
+        new_flagged = (new_counts["fix"], new_counts["check"])
+        if new_flagged < old_flagged:
+            movement = "improved"
+        elif new_flagged > old_flagged:
+            movement = "worse"
+        else:
+            movement = "unchanged"
+        students.append({
+            "label": label,
+            "before_counts": old_counts,
+            "after_counts": new_counts,
+            "before_posture": posture_line(old_counts),
+            "after_posture": posture_line(new_counts),
+            "movement": movement,
+        })
+
+    before_patterns = {p["key"]: p
+                       for p in before_summary["shared_patterns"]}
+    after_patterns = {p["key"]: p
+                      for p in after_summary["shared_patterns"]}
+    patterns = []
+    for key in sorted(set(before_patterns) | set(after_patterns)):
+        old = before_patterns.get(key)
+        new = after_patterns.get(key)
+        if old and not new:
+            status = "resolved"
+        elif new and not old:
+            status = "new"
+        else:
+            status = "still-flagged"
+        patterns.append({
+            "key": key,
+            "title": (new or old)["title"],
+            "severity": max(
+                [p["severity"] for p in (old, new) if p],
+                key=lambda sev: SEVERITY_RANK[sev]),
+            "before_count": old["count"] if old else 0,
+            "after_count": new["count"] if new else 0,
+            "status": status,
+        })
+    status_order = {"resolved": 0, "new": 1, "still-flagged": 2}
+    patterns.sort(key=lambda p: (status_order[p["status"]],
+                                 -p["before_count"], p["key"]))
+
+    return {
+        "before_participant_count": before_summary["participant_count"],
+        "after_participant_count": after_summary["participant_count"],
+        "before_totals": before_summary["totals"],
+        "after_totals": after_summary["totals"],
+        "students": students,
+        "joined": joined,
+        "left": left,
+        "patterns": patterns,
+        "sample_data": (before_summary["sample_data"]
+                        or after_summary["sample_data"]),
+    }
+
+
+def render_community_diff_text(diff):
+    lines = ["DormShield community snapshot - dorm before/after"]
+    lines.append(textwrap.fill(
+        "Two sets of exports each student chose to share, matched by "
+        "label. Nobody scanned anybody else's device.", width=78))
+    if diff["sample_data"]:
+        lines.append("*** SAMPLE DATA - demo exports, not real students ***")
+    lines.append("")
+    lines.append(textwrap.fill(
+        "Group counts ({} students before, {} after): {}.".format(
+            diff["before_participant_count"],
+            diff["after_participant_count"],
+            _counts_arrow(diff["before_totals"], diff["after_totals"])),
+        width=78))
+    lines.append("")
+    lines.append("== Each student who shared both times ==")
+    for student in diff["students"]:
+        lines.append(textwrap.fill(
+            "- {}: {} ({})".format(
+                student["label"], student["movement"],
+                _counts_arrow(student["before_counts"],
+                              student["after_counts"])),
+            width=78, subsequent_indent="  "))
+        lines.append(textwrap.fill(
+            "posture: {} -> {}".format(student["before_posture"],
+                                       student["after_posture"]),
+            width=76, initial_indent="    ", subsequent_indent="    "))
+    if diff["joined"] or diff["left"]:
+        lines.append("")
+        if diff["joined"]:
+            lines.append(textwrap.fill(
+                "Joined since the first snapshot: {}. Their counts are "
+                "in the group totals above but not in the per-student "
+                "movement.".format(", ".join(diff["joined"])), width=78))
+        if diff["left"]:
+            lines.append(textwrap.fill(
+                "Shared only in the first snapshot: {}.".format(
+                    ", ".join(diff["left"])), width=78))
+    for status, heading in (("resolved", "Patterns resolved group-wide"),
+                            ("new", "Patterns newly flagged"),
+                            ("still-flagged", "Patterns still flagged")):
+        group = [p for p in diff["patterns"] if p["status"] == status]
+        if not group:
+            continue
+        lines.append("")
+        lines.append("== {} ({}) ==".format(heading, len(group)))
+        for pattern in group:
+            lines.append(textwrap.fill(
+                "- [{}] {} - flagged for {} before, {} after".format(
+                    pattern["severity"].upper(), pattern["title"],
+                    pattern["before_count"], pattern["after_count"]),
+                width=78, subsequent_indent="  "))
+    if not diff["patterns"]:
+        lines.append("")
+        lines.append("Nothing flagged in either snapshot. Quiet floor, "
+                     "both times.")
+    return "\n".join(lines) + "\n"

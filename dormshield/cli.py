@@ -22,10 +22,12 @@ from . import __version__
 from .checks import run_scan
 from .demo import DEMO_SCENARIOS, demo_scan
 from .history import (
+    community_diff,
     community_summary,
     diff_scans,
     diff_to_dict,
     load_scan_data,
+    render_community_diff_text,
     render_community_text,
     render_diff_text,
     render_verify_text,
@@ -138,6 +140,17 @@ def build_parser():
     community.add_argument(
         "--demo", action="store_true",
         help="use three labelled SAMPLE exports (dorm, iot, locked)")
+    community.add_argument(
+        "--before", nargs="+", metavar="EXPORT.json",
+        help="snapshot diff: the earlier set of voluntary exports "
+             "(use with --after; labels must match between sets)")
+    community.add_argument(
+        "--after", nargs="+", metavar="EXPORT.json",
+        help="snapshot diff: the later set of voluntary exports")
+    community.add_argument(
+        "--demo-diff", action="store_true",
+        help="sample snapshot diff: the same three SAMPLE students, "
+             "before and after fixing things")
     community.add_argument(
         "--labels", metavar="A,B,C",
         help="comma-separated names for the exports, in order "
@@ -262,7 +275,95 @@ def _cmd_verify(args):
     return 0
 
 
+def _load_participants(paths, labels):
+    """Load [(label, data)] for export paths; return (list, error)."""
+    participants = []
+    for index, path in enumerate(paths):
+        data, error = _load_export(path)
+        if error:
+            return None, error
+        label = labels[index] if labels else \
+            "Participant {}".format(index + 1)
+        participants.append((label, data))
+    return participants, None
+
+
+def _parse_labels(args, counts):
+    """Validate --labels against export counts; return (labels, error)."""
+    if not args.labels:
+        return None, None
+    labels = [label.strip() for label in args.labels.split(",")]
+    for count in counts:
+        if len(labels) != count:
+            return None, ("--labels needs one name per export ({} given, "
+                          "{} exports).".format(len(labels), count))
+    return labels, None
+
+
 def _cmd_community(args):
+    if args.demo_diff:
+        if args.exports or args.before or args.after or args.demo:
+            print("--demo-diff stands alone (no exports, --demo, "
+                  "--before, or --after).", file=sys.stderr)
+            return 2
+        before = [
+            ("Roommate A (dorm sample)",
+             result_to_dict(demo_scan("dorm"))),
+            ("Roommate B (IoT sample)",
+             result_to_dict(demo_scan("iot"))),
+            ("Roommate C (locked sample)",
+             result_to_dict(demo_scan("locked"))),
+        ]
+        after = [
+            ("Roommate A (dorm sample)",
+             result_to_dict(demo_scan("locked"))),
+            ("Roommate B (IoT sample)",
+             result_to_dict(demo_scan("dorm"))),
+            ("Roommate C (locked sample)",
+             result_to_dict(demo_scan("locked"))),
+        ]
+        diff = community_diff(before, after)
+        if args.json:
+            sys.stdout.write(json.dumps(diff, indent=2) + "\n")
+        else:
+            sys.stdout.write(render_community_diff_text(diff))
+        return 0
+    if args.before or args.after:
+        if not (args.before and args.after):
+            print("Snapshot diff needs both --before and --after sets.",
+                  file=sys.stderr)
+            return 2
+        if args.exports or args.demo:
+            print("Snapshot diff (--before/--after) does not combine "
+                  "with plain exports or --demo.", file=sys.stderr)
+            return 2
+        if len(args.before) < 2 or len(args.after) < 2:
+            print("Each snapshot needs at least two students' --json "
+                  "exports.", file=sys.stderr)
+            return 2
+        labels, error = _parse_labels(
+            args, (len(args.before), len(args.after)))
+        if error:
+            print(error, file=sys.stderr)
+            return 2
+        before, error = _load_participants(args.before, labels)
+        if error:
+            print(error, file=sys.stderr)
+            return 2
+        after, error = _load_participants(args.after, labels)
+        if error:
+            print(error, file=sys.stderr)
+            return 2
+        try:
+            diff = community_diff(before, after)
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        if args.json:
+            sys.stdout.write(json.dumps(diff, indent=2) + "\n")
+        else:
+            sys.stdout.write(render_community_diff_text(diff))
+        return 0
     if args.demo:
         participants = [
             ("Roommate A (dorm sample)",
@@ -277,24 +378,14 @@ def _cmd_community(args):
             print("Community summary needs at least two students' "
                   "--json exports (or --demo).", file=sys.stderr)
             return 2
-        labels = None
-        if args.labels:
-            labels = [label.strip() for label in args.labels.split(",")]
-            if len(labels) != len(args.exports):
-                print("--labels needs one name per export ({} given, "
-                      "{} exports).".format(len(labels),
-                                             len(args.exports)),
-                      file=sys.stderr)
-                return 2
-        participants = []
-        for index, path in enumerate(args.exports):
-            data, error = _load_export(path)
-            if error:
-                print(error, file=sys.stderr)
-                return 2
-            label = labels[index] if labels else \
-                "Participant {}".format(index + 1)
-            participants.append((label, data))
+        labels, error = _parse_labels(args, (len(args.exports),))
+        if error:
+            print(error, file=sys.stderr)
+            return 2
+        participants, error = _load_participants(args.exports, labels)
+        if error:
+            print(error, file=sys.stderr)
+            return 2
     try:
         summary = community_summary(participants)
     except ValueError as exc:
