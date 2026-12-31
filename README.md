@@ -81,6 +81,19 @@ plus `router`, `vpn`, `public-wifi`, `ports`, `loopback`, and `firewall`.
 Aliases work (`wifi`, `upnp`, `bonjour`, `remote desktop`), and so does
 any port number from a finding: `python3 -m dormshield explain 5353`.
 
+### Share it as one file
+
+Build the single-file zipapp and send that one file to a roommate:
+
+```sh
+python3 scripts/build_zipapp.py
+python3 dist/dormshield.pyz scan
+```
+
+The build packs only the `dormshield` package, verifies the archive by
+running its labelled demo scan, and prints its size and SHA-256. The
+recipient needs Python 3.10+ only - no installation and no dependencies.
+
 ## What a scan checks
 
 1. **Listening services on your computer, TCP and UDP.** Read directly
