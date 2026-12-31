@@ -73,13 +73,24 @@ python3 -m dormshield scan --save before.json   # save an export for later
 python3 -m dormshield verify before.json        # re-check flagged items
 python3 -m dormshield scan --diff before.json   # what changed since then?
 python3 -m dormshield community --demo          # shared-dorm summary (sample)
+python3 -m dormshield community --demo-diff     # dorm before/after (sample)
 python3 -m dormshield explain telnet  # plain-English explainer cards
+python3 -m dormshield fix-guide telnet  # exact fix steps per OS (read-only)
+python3 -m dormshield fix-guide 2375 --os windows  # by port, one OS
 ```
 
 `explain` has a plain-English card for every service DormShield knows,
 plus `router`, `vpn`, `public-wifi`, `ports`, `loopback`, and `firewall`.
 Aliases work (`wifi`, `upnp`, `bonjour`, `remote desktop`), and so does
 any port number from a finding: `python3 -m dormshield explain 5353`.
+
+`fix-guide` goes one step further for the findings students actually
+hit - Docker, Jupyter, and Ollama exposure, Telnet, SMB file sharing, a
+firewall that is off, and DNS surprises. It prints an exact, ordered
+walkthrough per operating system (macOS, Windows, Linux; `--os` narrows
+it to one), by topic, alias, or port number. DormShield itself changes
+nothing: it prints the steps, you read them, decide, and run or click
+each one yourself. Every guide ends with how to verify the fix landed.
 
 ### Share it as one file
 
@@ -164,6 +175,22 @@ anybody: exports are voluntary, labels are chosen by the people sharing,
 and the output talks about patterns, not rankings. Try it with
 `community --demo` (three labelled sample exports).
 
+A week later, the same students share fresh exports and the floor can
+prove it got quieter:
+
+```sh
+python3 -m dormshield community --labels Alex,Sam,Jo \
+    --before alex1.json sam1.json jo1.json \
+    --after  alex2.json sam2.json jo2.json
+```
+
+The snapshot diff matches students by label and shows group counts
+moving ("7 fixes -> 2 fixes"), patterns resolved / newly flagged /
+still flagged, and each student's movement. Students who shared only
+once are reported as joined or left, never silently dropped. Try it
+with `community --demo-diff` (labelled sample exports, before and
+after).
+
 ## Sample output
 
 Real output from `python3 -m dormshield scan --demo dorm` (the demo runs a
@@ -174,7 +201,7 @@ Generated HTML report: [docs/demo-report.html](docs/demo-report.html)
 (open it in a browser; it is self-contained, no external assets).
 
 ```
-DormShield 1.3.0 - dorm network self-audit
+DormShield 1.4.0 - dorm network self-audit
 Checks only your own computer, router, and DNS settings. It never scans other
 people's devices.
 
@@ -212,12 +239,17 @@ Confidence notes (what this scan could not verify):
 ## Honest limits
 
 - **macOS/Windows parsers are fixture-tested, not yet field-tested.**
-  A one-command field-test kit now exists for exactly this:
-  `python3 scripts/field_test.py` on a real Mac captures the actual
-  `lsof` output, routing/DNS facts, and a full scan into one redacted
-  text file (usernames, home path, hostname, MAC addresses removed).
-  Reviewed captures dropped into `tests/fixtures/` are replayed through
-  the parsers by the test suite automatically.
+  A one-command field-test kit exists for exactly this. On a real Mac,
+  `python3 scripts/field_test.py` captures the actual `lsof` output,
+  routing/DNS facts, and a full scan into one redacted text file
+  (usernames, home path, hostname, MAC addresses removed). The same
+  flow is prepared for Windows - `py -3 scripts\field_test.py` in
+  PowerShell or cmd captures `netstat`, firewall profile states,
+  `ipconfig`, DNS servers, and the route table in the same format -
+  but no real Windows machine has run it yet, so the Windows path
+  remains fixture-tested only until a capture comes back. Reviewed
+  captures dropped into `tests/fixtures/` are replayed through the
+  parsers by the test suite automatically.
   Listening services are read from `/proc` on Linux (exact, instant),
   parsed from `lsof` output on macOS, and from `netstat -ano` on Windows.
   The lsof/netstat parsers are unit-tested against recorded sample output
@@ -259,25 +291,35 @@ Confidence notes (what this scan could not verify):
 - **Community summaries trust the exports.** DormShield cannot verify a
   shared export really came from that student's machine, and exports
   contain open ports and program names - share them with people you
-  trust, and use labels you are comfortable with.
+  trust, and use labels you are comfortable with. Snapshot diffs match
+  students by label, so the same person must use the same label both
+  times; a renamed label reads as one student leaving and another
+  joining.
 - **It cannot fix things for you.** Every finding ends with a concrete step
   *you* take - deliberately. Understanding the fix is the point.
+  `fix-guide` prints exact per-OS steps but executes none of them, and
+  menu names can differ slightly between OS versions; read each step
+  before running it, especially the ones needing an administrator
+  password.
 
 ## Development
 
 ```sh
-python3 -m unittest discover   # 111 tests, no network touched
+python3 -m unittest discover   # 132 tests, no network touched
 ```
 
 Tests use fixture data for `/proc`, `lsof`, and `netstat` parsing
 (including malformed, truncated, localized, and permission-denied
-output), bind-scope classification, UDP findings, process-owner mapping
-against a fake `/proc` tree, explain-card coverage for every
-knowledge-base service, DNS/router findings and the second-signal
-comparison, firewall parsers/collectors/findings, verify/diff/community
-over saved exports, field-test capture redaction and fixture replay, all
-three report formats, the CLI, and the single-file zipapp build. The
-three demo scenarios double as end-to-end fixtures.
+output), seeded mutation fuzzing of those parsers (1,500 mutants each:
+never crash, never invent a listener), bind-scope classification, UDP
+findings, process-owner mapping against a fake `/proc` tree,
+explain-card and fix-guide coverage, DNS/router findings and the
+second-signal comparison, firewall parsers/collectors/findings,
+verify/diff/community and community snapshot diffs over saved exports,
+field-test capture redaction and fixture replay (macOS and Windows
+sample captures), all three report formats, the CLI, and the
+single-file zipapp build. The three demo scenarios double as
+end-to-end fixtures.
 
 ## AI-use disclosure
 

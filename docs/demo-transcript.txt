@@ -1,5 +1,5 @@
 $ python3 -m dormshield scan --demo dorm
-DormShield 1.3.0 - dorm network self-audit
+DormShield 1.4.0 - dorm network self-audit
 Checks only your own computer, router, and DNS settings. It never scans other
 people's devices.
 
@@ -200,3 +200,86 @@ fine, 10 for info.
   that resolver; agree on a known one if nobody chose it.
 - At least one computer has its host firewall off or only partly on. Turning
   it on is a five-minute group fix before the next shared-network session.
+
+$ python3 -m dormshield community --demo-diff
+DormShield community snapshot - dorm before/after
+Two sets of exports each student chose to share, matched by label. Nobody
+scanned anybody else's device.
+*** SAMPLE DATA - demo exports, not real students ***
+
+Group counts (3 students before, 3 after): 7 fixes -> 2 fixes, 11 to check ->
+4 to check.
+
+== Each student who shared both times ==
+- Roommate A (dorm sample): improved (2 fixes -> 0 fixes, 4 to check -> 0 to
+  check)
+    posture: Needs attention - 2 fixes pending. -> Looking quiet - no fixes
+    or checks pending.
+- Roommate B (IoT sample): improved (5 fixes -> 2 fixes, 7 to check -> 4 to
+  check)
+    posture: Needs attention - 5 fixes pending. -> Needs attention - 2 fixes
+    pending.
+- Roommate C (locked sample): unchanged (0 fixes -> 0 fixes, 0 to check -> 0
+  to check)
+    posture: Looking quiet - no fixes or checks pending. -> Looking quiet -
+    no fixes or checks pending.
+
+== Patterns resolved group-wide (8) ==
+- [CHECK] DNS answers differ between resolvers - flagged for 1 before, 0 after
+- [CHECK] DNS is provided by an unfamiliar server (45.90.28.53) - flagged for
+  1 before, 0 after
+- [FIX] Your computer firewall is off - flagged for 1 before, 0 after
+- [FIX] Your router accepts Telnet logins (port 23) - flagged for 1 before, 0
+  after
+- [FIX] SMB file sharing (old port) (port 139) is reachable from your whole
+  network - flagged for 1 before, 0 after
+- [CHECK] AirPlay receiver (port 7000) is reachable from your whole network -
+  flagged for 1 before, 0 after
+- [CHECK] Chromecast control service (port 8008) is reachable from your whole
+  network - flagged for 1 before, 0 after
+- [FIX] SNMP (device management) (UDP port 161) is reachable from your whole
+  network - flagged for 1 before, 0 after
+
+== Patterns still flagged (6) ==
+- [CHECK] Your router admin page is reachable over plain HTTP - flagged for 2
+  before, 1 after
+- [FIX] SMB file sharing (port 445) is reachable from your whole network -
+  flagged for 2 before, 1 after
+- [CHECK] HTTP on port 8080 (dev web server) (port 8080) is reachable from
+  your whole network - flagged for 2 before, 1 after
+- [CHECK] SSDP / UPnP discovery (UDP port 1900) is reachable from your whole
+  network - flagged for 2 before, 1 after
+- [CHECK] SSH (remote login) (port 22) is reachable from your whole network -
+  flagged for 1 before, 1 after
+- [FIX] Telnet (old remote login) (port 23) is reachable from your whole
+  network - flagged for 1 before, 1 after
+
+$ python3 -m dormshield fix-guide telnet --os macos
+Fix guide: Telnet reachable (port 23)
+=====================================
+
+Read-only walkthrough: DormShield changes nothing on your computer. Read each
+step, decide, and run or click it yourself. Steps that need an administrator
+password say so; menu names can differ slightly between OS versions.
+
+Why: Telnet sends usernames, passwords, and commands as plain readable text.
+  There is no safe way to run it on a shared network. The fix is to turn it
+  off everywhere it appears - this computer and your router - and use SSH
+  instead, which does the same job encrypted.
+
+== macOS ==
+1. macOS does not ship a Telnet server, so a Telnet finding usually means your
+   router, or a tool you installed. Note the program name in the scan finding.
+2. If it is a program you installed (for example via Homebrew), stop it and
+   remove it from Login Items (System Settings > General > Login Items) so it
+   does not come back at boot.
+3. If the finding is about your router (gateway port 23), open the router
+   admin page, find Telnet under Administration / Remote Management, turn it
+   off, and change the admin password while you are there.
+4. Use SSH for remote login instead: System Settings > General > Sharing >
+   Remote Login, only if you need it.
+
+Verify: Re-run DormShield to prove it landed: save a scan before you start
+  (scan --save before.json), then afterwards run verify before.json or scan
+  --diff before.json. The finding should read FIXED or be gone from the
+  flagged list.

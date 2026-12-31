@@ -58,14 +58,19 @@ Stop the dev server (Ctrl-C) or restart it bound to loopback
 `python3 -m dormshield verify before.json` - the flagged dev server
 reads FIXED on camera. "One flag. That's the fix DormShield suggested,
 and verify proves it landed - audit, fix, confirm." If time allows,
-`scan --diff before.json` shows the counts moving.
+`scan --diff before.json` shows the counts moving. For a scarier
+finding, `python3 -m dormshield fix-guide telnet` (or `fix-guide
+2375`) shows the exact per-OS steps - say out loud that DormShield
+prints them and changes nothing itself; the student stays in control.
 
 **2:05-2:25 - Community + HTML report + explain.**
 `python3 -m dormshield community --demo` - "roommates each audit their
 own machine and share the export; nobody scans anybody, but the floor
 gets one shared picture and fixes worth doing together. That's the
 community half of student life." Land on one shared pattern and the
-collective firewall fix if it is visible. Then the HTML report and
+collective firewall fix if it is visible. If seconds allow,
+`community --demo-diff` is the sequel: same sample students a week
+later, "7 fixes -> 2 fixes", patterns resolved group-wide. Then the HTML report and
 explain: `python3 -m dormshield scan --demo --html report.html`, open
 it in the browser: same findings, shareable with a roommate or RA.
 Then `python3 -m dormshield explain 2375` (or `explain jupyter` /
@@ -76,7 +81,7 @@ tools people actually run, and you can look it up by port number."
 **2:25-2:45 - Close.**
 Recap the boundary and the lesson: "You can't control the 200 strangers.
 You can control what your computer offers them." Mention: Python standard
-library only, zero dependencies, no sudo, 111 tests, MIT license,
+library only, zero dependencies, no sudo, 132 tests, MIT license,
 Linux/macOS/Windows listener and firewall reading (say honestly whether
 the Mac field test has happened by filming day), and the one-file
 zipapp a roommate can run. End on the repo URL.

@@ -57,10 +57,17 @@ It also closes the loop after the audit:
 - `scan --diff before.json` shows counts and items moving.
 - `community` merges roommates' voluntary exports into a shared-dorm
   exposure summary. Nobody scans anybody; each student audits their
-  own machine and chooses what to share.
+  own machine and chooses what to share. A snapshot diff
+  (`community --before ... --after ...`) compares two sets of exports
+  matched by label, so a floor can prove it got quieter over time.
 - `explain <topic-or-port>` gives plain-English cards for services and
   ideas such as Telnet, SMB, AirPlay, Chromecast, Jupyter, Ollama,
   Minecraft, Docker, DNS, loopback, public Wi-Fi, and firewalls.
+- `fix-guide <finding-or-port>` prints exact, ordered fix steps per
+  operating system (macOS, Windows, Linux) for the common findings -
+  Docker/Jupyter/Ollama exposure, Telnet, SMB, a firewall that is off,
+  DNS surprises. It is read-only by design: DormShield prints the
+  walkthrough and changes nothing; the student runs each step.
 
 For judges and demos, three clearly labelled SAMPLE scenarios run
 through the same findings pipeline as a real scan: a typical dorm
@@ -95,9 +102,12 @@ repository.
   sockets cleanly through `/proc`; macOS and Windows require parsing
   `lsof` and `netstat`, including truncated program names, localized
   state words, malformed rows, and permission-limited output. The
-  parsers are defensive and fixture-tested, and a one-command
+  parsers are defensive, fixture-tested, and mutation-fuzzed (seeded
+  fuzzing found and fixed invented-listener bugs), and a one-command
   field-test kit captures redacted real-machine output for regression
-  fixtures. [Julian: update this after the MacBook field test.]
+  fixtures on macOS and Windows. [Julian: update this after the
+  MacBook field test; the Windows flow is prepared but not yet run on
+  a real Windows machine.]
 - **Honesty is a feature, not a footnote.** A silent gateway can mean
   restricted admin access or a wrong gateway guess. Differing DNS
   answers can mean a CDN, filtering, or hijacking. Inactive ufw or
@@ -121,10 +131,13 @@ repository.
 - Explain cards for every known service, reachable by topic, alias, or
   port number.
 - A verified single-file zipapp build for easy sharing.
-- 111 automated tests covering parsers, malformed OS output, findings,
-  DNS comparison, firewall evidence, saved-scan history, community
-  merging, reports, CLI behaviour, field-test redaction/replay, and
-  the zipapp. [Re-check the count on the final submission build.]
+- Guided, operating-system-specific fix walkthroughs that keep
+  DormShield read-only, plus a community snapshot diff over time.
+- 132 automated tests covering parsers, malformed and fuzzed OS
+  output, findings, DNS comparison, firewall evidence, saved-scan
+  history, community merging and snapshot diffs, fix guides, reports,
+  CLI behaviour, field-test redaction/replay, and the zipapp.
+  [Re-check the count on the final submission build.]
 
 ## What we learned
 
@@ -149,8 +162,7 @@ repository.
   only with real participants and permission.]
 - Film the 2-3 minute demo around a live fix-and-verify moment, the
   labelled sample dorm scenario, and the community summary.
-- Add guided, operating-system-specific fix walkthroughs for the most
-  common findings while keeping DormShield read-only by design.
+- Extend fix guides to every knowledge-base service.
 - Explore a roommate/RA-friendly printable summary generated from the
   HTML report.
 
