@@ -87,8 +87,9 @@ any port number from a finding: `python3 -m dormshield explain 5353`.
    from the operating system, no privileges needed: `/proc/net` on Linux,
    `lsof` on macOS, `netstat -ano` on Windows. Each service is matched
    against a plain-English knowledge base (FTP, SSH, Telnet, DNS,
-   HTTP/HTTPS, SMB file sharing, MySQL, Remote Desktop, PostgreSQL, VNC,
-   Redis, dev servers on 8080, MongoDB; over UDP: DHCP, TFTP, NTP,
+   HTTP/HTTPS, SMB file sharing, Docker API, MySQL, Remote Desktop,
+   PostgreSQL, VNC, Redis, AirPlay, Chromecast, dev servers on 8080,
+   Jupyter, Ollama, Minecraft, MongoDB; over UDP: DHCP, TFTP, NTP,
    NetBIOS, SNMP, SSDP/UPnP, mDNS, LLMNR; and anything unknown).
    Severity depends on bind scope: Telnet on loopback is a curiosity;
    Telnet on all interfaces is a **FIX**. Normal UDP citizens like mDNS

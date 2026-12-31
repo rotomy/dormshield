@@ -64,7 +64,7 @@ def _iot():
         # NAS file sharing visible to the whole apartment network.
         Listener(445, "0.0.0.0", "all", process="smbd", pid=1102),
         Listener(139, "0.0.0.0", "all", process="nmbd", pid=1103),
-        # TV casting / AirPlay-style services DormShield cannot name.
+        # TV casting and AirPlay receivers visible to the apartment.
         Listener(8008, "0.0.0.0", "all", process="castd", pid=1200),
         Listener(7000, "0.0.0.0", "all", process="AirPlayXPCHelper", pid=1201),
         # Media server admin/dev port, bound wide open.

@@ -95,6 +95,19 @@ SERVICES = {
         fix="No action needed if you set this up on purpose. If you do not recognise it, "
         "find out which program it is and turn it off.",
     ),
+    2375: ServiceInfo(
+        name="Docker API (container control)",
+        what="The Docker API lets programs create, start, stop, and inspect "
+        "containers on this computer.",
+        why="The plain Docker API on port 2375 has no login. Anyone who can "
+        "reach it can start a container with access to your files, which is "
+        "effectively full control of the computer.",
+        severity_exposed="fix",
+        fix="Stop exposing the Docker API on the network. Use the local "
+        "Docker socket or SSH context instead; if remote access is truly "
+        "required, use authenticated TLS on port 2376 and restrict who can "
+        "connect.",
+    ),
     3306: ServiceInfo(
         name="MySQL database",
         what="MySQL is a database - it stores structured data for apps and websites.",
@@ -156,6 +169,83 @@ SERVICES = {
         "for years. A dorm network gives those bots an easy path in.",
         severity_exposed="fix",
         fix="Set bindIp: 127.0.0.1 in mongod.conf and enable authentication, then restart MongoDB.",
+    ),
+    7000: ServiceInfo(
+        name="AirPlay receiver",
+        what="AirPlay lets Apple devices send music, video, or a mirrored "
+        "screen to this computer or display.",
+        why="On a dorm network, nearby students may discover the receiver "
+        "and try to play media or mirror a screen to it. Depending on the "
+        "password setting, that can be an unwelcome interruption and can "
+        "reveal the device name.",
+        severity_exposed="check",
+        fix="If you do not use AirPlay here, turn the receiver off. If you "
+        "do, require a password or allow only people on the same network "
+        "whom you trust, rather than everyone nearby.",
+    ),
+    8008: ServiceInfo(
+        name="Chromecast control service",
+        what="Port 8008 is used by Chromecast and Google TV devices for "
+        "setup and control information.",
+        why="Other devices on the dorm network can discover the display and "
+        "may learn its name or try to control casting. A shared network "
+        "makes 'anyone nearby can cast' a much larger group than intended.",
+        severity_exposed="check",
+        fix="If this is not a display you meant to share, turn casting off. "
+        "On a shared display, use the device's guest or PIN controls when "
+        "available and give it a name that does not identify your room.",
+    ),
+    8009: ServiceInfo(
+        name="Chromecast casting service",
+        what="Port 8009 carries the encrypted control channel used to start "
+        "and manage Chromecast sessions.",
+        why="Encryption protects the session contents, but the service still "
+        "announces a cast target to the dorm network. Without suitable "
+        "device settings, neighbours may be able to start or interrupt "
+        "playback.",
+        severity_exposed="check",
+        fix="Turn casting off if you do not use it here. Otherwise use the "
+        "display's PIN or guest controls when available, and avoid a device "
+        "name that identifies you or your room.",
+    ),
+    8888: ServiceInfo(
+        name="Jupyter notebook server",
+        what="Jupyter lets you write and run Python and other code in a web "
+        "browser, usually for classes, data analysis, and experiments.",
+        why="A notebook is not just a document: running its cells executes "
+        "code on this computer. If the server has no token or password, or "
+        "the login link leaks, someone on the dorm network may get the same "
+        "code-running power you have.",
+        severity_exposed="fix",
+        fix="Stop Jupyter when you are done. While working, bind it to "
+        "127.0.0.1 (for example --ip=127.0.0.1) and keep token or password "
+        "authentication on. Never share the login link with the floor.",
+    ),
+    11434: ServiceInfo(
+        name="Ollama local AI API",
+        what="Ollama runs AI models on this computer and offers them to "
+        "programs through a local web-style API.",
+        why="The API is designed for your own programs and does not provide "
+        "a normal user login. Exposed to the dorm network, other people "
+        "can spend your computer's time and memory running models, and may "
+        "be able to manage downloaded models depending on the setup.",
+        severity_exposed="fix",
+        fix="Keep Ollama bound to 127.0.0.1 unless you deliberately need "
+        "another device to use it. If you share it, put it behind a "
+        "password-protected, encrypted proxy and turn it off afterwards.",
+    ),
+    25565: ServiceInfo(
+        name="Minecraft server",
+        what="A Minecraft server hosts a shared world that other players "
+        "join from their own copies of the game.",
+        why="That may be exactly what you intended for friends, but the "
+        "whole dorm network can also find the world. Without a whitelist, "
+        "strangers can join, grief builds, or abuse server plugins and "
+        "operator mistakes.",
+        severity_exposed="check",
+        fix="If the world is only for you, bind it to 127.0.0.1 or stop the "
+        "server. If friends play, enable the whitelist, keep online mode "
+        "on, back up the world, and update the server and plugins.",
     ),
 }
 
@@ -477,6 +567,86 @@ TOPICS = {
         "and stop the server when you are done. If a teammate must see it, share "
         "deliberately and briefly, not by default forever.",
     ),
+    "airplay": Topic(
+        title="AirPlay - sending your screen to a nearby display",
+        what="AirPlay (often TCP port 7000) lets an iPhone, iPad, or Mac "
+        "send music, video, photos, or a mirrored screen to a receiver "
+        "such as a TV, speaker, or another Mac.",
+        why_it_matters="Discovery is convenient at home and awkward in a "
+        "dorm: the receiver may be visible to a whole floor. Depending on "
+        "its settings, neighbours could play media, mirror a screen, or "
+        "interrupt what you are watching. The device name can also tell "
+        "people whose display it is.",
+        what_to_do="Turn the AirPlay receiver off if you do not use it. If "
+        "you do, require a password or limit access to trusted people, and "
+        "choose a device name that does not identify your room.",
+    ),
+    "chromecast": Topic(
+        title="Chromecast - a cast button for the network",
+        what="Chromecast and Google TV devices use ports such as 8008 and "
+        "8009 so phones and browsers can discover the display and control "
+        "what plays on it.",
+        why_it_matters="Casting assumes the local network is friendly. Dorm "
+        "Wi-Fi is not: many strangers share it, so a display that accepts "
+        "anyone nearby may accept the whole floor. Even when playback is "
+        "protected, the device name can identify the owner or room.",
+        what_to_do="Turn casting off on a private display you do not share. "
+        "For a shared display, use PIN or guest controls when the device "
+        "offers them and pick a neutral device name.",
+    ),
+    "jupyter": Topic(
+        title="Jupyter - a notebook that runs code",
+        what="Jupyter (often port 8888) is a browser-based notebook for "
+        "classes and data work. Its cells do not merely display code; "
+        "running a cell executes that code on the computer hosting it.",
+        why_it_matters="That makes an exposed Jupyter server much more "
+        "serious than an exposed web page. With no token or password, or "
+        "with a leaked login link, someone on the dorm network could run "
+        "commands as you and read or change your files.",
+        what_to_do="Bind Jupyter to 127.0.0.1 while you work, keep token or "
+        "password authentication enabled, and stop the server when you "
+        "finish. Treat its login link like a password.",
+    ),
+    "ollama": Topic(
+        title="Ollama - local AI models with an API",
+        what="Ollama (port 11434) downloads and runs AI models on your own "
+        "computer. Your programs talk to it through a simple local API, "
+        "which is handy for coursework and experiments.",
+        why_it_matters="The API is meant for trusted local programs, not "
+        "for a dorm full of strangers, and it does not provide a normal "
+        "user login. Exposed, other people can use your processor, memory, "
+        "and downloaded models, and may be able to manage those models.",
+        what_to_do="Keep Ollama on 127.0.0.1. If another device truly needs "
+        "it, place it behind an encrypted, password-protected proxy, share "
+        "it briefly, and turn the sharing off afterwards.",
+    ),
+    "minecraft": Topic(
+        title="Minecraft server - a world with an address",
+        what="A Minecraft server (default port 25565) hosts a shared world. "
+        "Players connect to its address, explore, build, and interact "
+        "under rules set by the server owner.",
+        why_it_matters="Friends joining is the point; the whole dorm "
+        "finding the world may not be. Without a whitelist, strangers can "
+        "join and grief builds. Outdated servers and plugins can also turn "
+        "a game into a way into the host computer.",
+        what_to_do="For solo play, bind the server to 127.0.0.1 or stop it. "
+        "For friends, enable the whitelist, keep online mode on, back up "
+        "the world, and keep the server and plugins updated.",
+    ),
+    "docker": Topic(
+        title="Docker API - remote control for containers",
+        what="Docker runs containers: packaged programs with their own "
+        "files and settings. Its API (plain HTTP on port 2375, or "
+        "authenticated TLS on 2376) lets programs create and control "
+        "those containers.",
+        why_it_matters="Port 2375 has no login. Anyone who can reach it "
+        "can ask Docker to start a container with access to host files, "
+        "which is effectively full control of the computer. This is one "
+        "of the most dangerous services to expose on a dorm network.",
+        what_to_do="Never expose port 2375. Use Docker's local socket or "
+        "an SSH context. If remote access is unavoidable, use TLS with "
+        "client certificates on 2376 and restrict the source addresses.",
+    ),
     "dhcp": Topic(
         title="DHCP - who hands out network addresses",
         what="When your laptop joins Wi-Fi, DHCP gives it a network address and tells "
@@ -618,6 +788,14 @@ TOPIC_ALIASES = {
     "bind": "loopback",
     "bind-scope": "loopback",
     "port": "ports",
+    "cast": "chromecast",
+    "google-cast": "chromecast",
+    "google-tv": "chromecast",
+    "jupyter-notebook": "jupyter",
+    "notebook": "jupyter",
+    "local-ai": "ollama",
+    "minecraft-server": "minecraft",
+    "docker-api": "docker",
 }
 
 # Every knowledge-base service also answers to its port number, so
@@ -627,9 +805,11 @@ PORT_TOPICS = {
     21: "ftp", 22: "ssh", 23: "telnet", 53: "dns", 67: "dhcp",
     68: "dhcp", 69: "tftp", 80: "http", 123: "ntp", 137: "netbios",
     139: "smb", 161: "snmp", 443: "https", 445: "smb", 1900: "ssdp",
-    3306: "mysql", 3389: "rdp", 5353: "mdns", 5355: "llmnr",
-    5432: "postgresql", 5900: "vnc", 6379: "redis", 8080: "dev-server",
-    27017: "mongodb",
+    2375: "docker", 3306: "mysql", 3389: "rdp", 5353: "mdns",
+    5355: "llmnr", 5432: "postgresql", 5900: "vnc", 6379: "redis",
+    7000: "airplay", 8008: "chromecast", 8009: "chromecast",
+    8080: "dev-server", 8888: "jupyter", 11434: "ollama",
+    25565: "minecraft", 27017: "mongodb",
 }
 
 

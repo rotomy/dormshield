@@ -188,8 +188,9 @@ class TestBindScope(unittest.TestCase):
 
 class TestKnowledgeBase(unittest.TestCase):
     def test_required_services_present(self):
-        for port in (21, 22, 23, 53, 80, 139, 445, 443, 3306, 3389,
-                     5432, 5900, 6379, 8080, 27017):
+        for port in (21, 22, 23, 53, 80, 139, 445, 443, 2375, 3306,
+                     3389, 5432, 5900, 6379, 7000, 8008, 8009, 8080,
+                     8888, 11434, 25565, 27017):
             self.assertIn(port, SERVICES)
 
     def test_every_service_is_complete(self):
@@ -219,9 +220,11 @@ class TestKnowledgeBase(unittest.TestCase):
         for port in list(SERVICES) + list(UDP_SERVICES):
             self.assertIsNotNone(lookup_topic(str(port)), port)
         for topic in ("ftp", "http", "https", "mysql", "postgresql",
-                      "vnc", "redis", "mongodb", "dev-server", "dhcp",
-                      "tftp", "ntp", "netbios", "snmp", "ssdp", "mdns",
-                      "llmnr", "ports", "loopback", "firewall"):
+                      "vnc", "redis", "mongodb", "dev-server", "airplay",
+                      "chromecast", "jupyter", "ollama", "minecraft",
+                      "docker", "dhcp", "tftp", "ntp", "netbios", "snmp",
+                      "ssdp", "mdns", "llmnr", "ports", "loopback",
+                      "firewall"):
             self.assertIn(topic, TOPICS)
         for topic, card in TOPICS.items():
             self.assertTrue(card.title and card.what
@@ -238,6 +241,10 @@ class TestKnowledgeBase(unittest.TestCase):
         self.assertIs(lookup_topic("5353"), TOPICS["mdns"])
         self.assertIs(lookup_topic("upnp"), TOPICS["ssdp"])
         self.assertIs(lookup_topic("remote desktop"), TOPICS["rdp"])
+        self.assertIs(lookup_topic("google cast"), TOPICS["chromecast"])
+        self.assertIs(lookup_topic("notebook"), TOPICS["jupyter"])
+        self.assertIs(lookup_topic("2375"), TOPICS["docker"])
+        self.assertIs(lookup_topic("11434"), TOPICS["ollama"])
 
 
 class TestFindings(unittest.TestCase):
@@ -262,6 +269,25 @@ class TestFindings(unittest.TestCase):
             Listener(443, "0.0.0.0", "all"),
         ])
         self.assertEqual([f.severity for f in findings[:2]], ["check", "ok"])
+
+    def test_student_life_services_by_exposure(self):
+        findings = self.severities_for([
+            Listener(2375, "0.0.0.0", "all"),
+            Listener(8888, "0.0.0.0", "all"),
+            Listener(11434, "0.0.0.0", "all"),
+            Listener(7000, "0.0.0.0", "all"),
+            Listener(8008, "0.0.0.0", "all"),
+            Listener(8009, "0.0.0.0", "all"),
+            Listener(25565, "0.0.0.0", "all"),
+            Listener(11434, "127.0.0.1", "loopback"),
+        ])
+        self.assertEqual(
+            [f.severity for f in findings[:8]],
+            ["fix", "fix", "fix", "check", "check", "check", "check",
+             "ok"])
+        self.assertIn("full control", findings[0].explanation)
+        self.assertIn("Jupyter", findings[1].title)
+        self.assertIn("Ollama", findings[2].title)
 
     def test_unknown_exposed_is_check_unknown_loopback_is_info(self):
         findings = self.severities_for([

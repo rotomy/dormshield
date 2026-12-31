@@ -293,6 +293,8 @@ SERVICE_NAME_PORTS = {
     "https": 443, "microsoft-ds": 445, "mysql": 3306,
     "ms-wbt-server": 3389, "postgresql": 5432, "vnc": 5900,
     "redis": 6379, "http-proxy": 8080, "mongodb": 27017,
+    "docker": 2375, "airplay": 7000, "chromecast": 8008,
+    "jupyter": 8888, "ollama": 11434, "minecraft": 25565,
     "bootps": 67, "bootpc": 68, "tftp": 69, "ntp": 123,
     "netbios-ns": 137, "snmp": 161, "ssdp": 1900, "mdns": 5353,
     "llmnr": 5355,
