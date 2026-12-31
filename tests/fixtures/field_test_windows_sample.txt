@@ -1,0 +1,122 @@
+DormShield field test capture
+Generated: 2026-12-31T00:00:00Z
+System: Windows 11
+Python: 3.12.0
+
+Usernames, home path, hostname, and MAC addresses are redacted.
+IP addresses, open ports, and program names remain - review this
+file before sharing it publicly.
+
+===== SECTION: ver =====
+$ cmd /c ver
+exit code: 0
+--- stdout ---
+
+Microsoft Windows [Version 10.0.22631.4460]
+===== END SECTION: ver =====
+
+===== SECTION: netstat =====
+$ netstat -ano
+exit code: 0
+--- stdout ---
+
+Active Connections
+
+  Proto  Local Address          Foreign Address        State           PID
+  TCP    0.0.0.0:135            0.0.0.0:0              LISTENING       1108
+  TCP    0.0.0.0:445            0.0.0.0:0              LISTENING       4
+  TCP    [::]:445               [::]:0                 LISTENING       4
+  TCP    127.0.0.1:11434        0.0.0.0:0              LISTENING       9020
+  TCP    192.168.1.42:50000     93.184.216.34:443      ESTABLISHED     2222
+  UDP    0.0.0.0:5353           *:*                                    3210
+  UDP    [::]:5355             *:*                                    1234
+  UDP    192.168.1.42:53500     8.8.8.8:53                             2222
+===== END SECTION: netstat =====
+
+===== SECTION: windows-firewall =====
+$ netsh advfirewall show allprofiles state
+exit code: 0
+--- stdout ---
+
+Domain Profile Settings:
+----------------------------------------------------------------------
+State                                 ON
+
+Private Profile Settings:
+----------------------------------------------------------------------
+State                                 ON
+
+Public Profile Settings:
+----------------------------------------------------------------------
+State                                 OFF
+
+Ok.
+===== END SECTION: windows-firewall =====
+
+===== SECTION: ipconfig =====
+$ ipconfig /all
+exit code: 0
+--- stdout ---
+
+Windows IP Configuration
+
+   Host Name . . . . . . . . . . . . : <hostname>
+   Primary Dns Suffix  . . . . . . . :
+
+Wireless LAN adapter Wi-Fi:
+
+   Connection-specific DNS Suffix  . :
+   Description . . . . . . . . . . . : Intel(R) Wi-Fi 6E AX211 160MHz
+   Physical Address. . . . . . . . . : <mac-address>
+   DHCP Enabled. . . . . . . . . . . : Yes
+   IPv4 Address. . . . . . . . . . . : 192.168.1.42(Preferred)
+   Subnet Mask . . . . . . . . . . . : 255.255.255.0
+   Default Gateway . . . . . . . . . : 192.168.1.1
+   DNS Servers . . . . . . . . . . . : 192.168.1.1
+                                       1.1.1.1
+===== END SECTION: ipconfig =====
+
+===== SECTION: dns-servers =====
+$ netsh interface ip show dnsservers
+exit code: 0
+--- stdout ---
+
+Configuration for interface "Wi-Fi"
+    Statically Configured DNS Servers:    None
+    Register with which suffix:           Primary only
+
+Configuration for interface "Loopback Pseudo-Interface 1"
+    Statically Configured DNS Servers:    None
+    Register with which suffix:           Primary only
+===== END SECTION: dns-servers =====
+
+===== SECTION: nslookup =====
+$ nslookup example.com
+exit code: 0
+--- stdout ---
+Server:  UnKnown
+Address:  192.168.1.1
+
+Non-authoritative answer:
+Name:    example.com
+Address:  93.184.216.34
+===== END SECTION: nslookup =====
+
+===== SECTION: route-print =====
+$ route print
+exit code: 0
+--- stdout ---
+===========================================================================
+Interface List
+ 12...<mac-address> ......Intel(R) Wi-Fi 6E AX211 160MHz
+  1...........................Software Loopback Interface 1
+===========================================================================
+
+IPv4 Route Table
+===========================================================================
+Active Routes:
+Network Destination        Netmask          Gateway       Interface  Metric
+          0.0.0.0          0.0.0.0      192.168.1.1   192.168.1.42     35
+        127.0.0.0        255.0.0.0         On-link         127.0.0.1    331
+===========================================================================
+===== END SECTION: route-print =====

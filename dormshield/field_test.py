@@ -1,4 +1,4 @@
-"""One-command field-test capture for a real Mac (or Windows/Linux) machine.
+"""One-command field-test capture for a real Mac or Windows machine.
 
 Smart review R1's top decision was to validate DormShield on real
 non-Linux hardware. Julian's MacBook is that machine, so this module
@@ -6,6 +6,12 @@ captures everything needed to replay reality later as test fixtures:
 the exact ``lsof`` output DormShield parses, the routing/DNS facts it
 currently guesses at on macOS, and a full DormShield scan (text + JSON),
 all in one plain-text file he can paste back.
+
+Smart R2 decision 10 prepared the same flow for Windows (``netstat``,
+firewall profile states, DNS servers via ``netsh``/``ipconfig``, route
+table), so the first Windows volunteer is one command away from a
+replayable capture. Until that capture exists, the Windows path is
+fixture-tested only and the README says so.
 
 Privacy: usernames, the home-directory path, the hostname, and MAC
 addresses are redacted before anything is written. IP addresses, open
@@ -25,7 +31,11 @@ from datetime import datetime, timezone
 SECTION_START = "===== SECTION: {} ====="
 SECTION_END = "===== END SECTION: {} ====="
 
-_MAC_RE = re.compile(r"\b(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}\b")
+# Colon form (macOS/Linux ifconfig), hyphen form (Windows ipconfig),
+# and space-separated form (Windows route print interface list).
+_MAC_RE = re.compile(
+    r"\b(?:[0-9a-fA-F]{2}[:-]){5}[0-9a-fA-F]{2}\b"
+    r"|\b(?:[0-9a-fA-F]{2} ){5}[0-9a-fA-F]{2}\b")
 
 
 def redact(text, username=None, home=None, hostname=None):
@@ -81,12 +91,19 @@ def commands_for_system(system):
             ("ifconfig", ["ifconfig"]),
         ]
     if system == "Windows":
+        # Everything DormShield parses or guesses at on Windows:
+        # netstat listeners, firewall profile states, and the DNS /
+        # gateway facts ipconfig and netsh report. nslookup shows
+        # which resolver actually answers. All read-only.
         return [
             ("ver", ["cmd", "/c", "ver"]),
             ("netstat", ["netstat", "-ano"]),
             ("windows-firewall", [
                 "netsh", "advfirewall", "show", "allprofiles", "state"]),
             ("ipconfig", ["ipconfig", "/all"]),
+            ("dns-servers", [
+                "netsh", "interface", "ip", "show", "dnsservers"]),
+            ("nslookup", ["nslookup", "example.com"]),
             ("route-print", ["route", "print"]),
         ]
     return [

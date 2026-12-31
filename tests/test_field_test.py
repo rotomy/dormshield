@@ -53,6 +53,25 @@ class TestRedact(unittest.TestCase):
 
 
 class TestCapture(unittest.TestCase):
+    def test_windows_mac_forms_redacted(self):
+        # ipconfig uses hyphens; route print uses spaces. Both are
+        # hardware identifiers that must not survive the capture.
+        text = ("Physical Address. . . : AA-BB-CC-DD-EE-FF\n"
+                " 12...aa bb cc dd ee ff ......Intel Wi-Fi\n")
+        out = redact(text, username="julian", home="C:\\Users\\julian",
+                     hostname="DESKTOP-XYZ")
+        self.assertNotIn("AA-BB", out)
+        self.assertNotIn("aa bb", out)
+        self.assertEqual(out.count("<mac-address>"), 2)
+
+    def test_windows_commands_cover_what_dormshield_parses(self):
+        commands = dict(commands_for_system("Windows"))
+        for needed in ("netstat", "windows-firewall", "ipconfig",
+                       "dns-servers", "nslookup", "route-print"):
+            self.assertIn(needed, commands)
+        self.assertEqual(commands["netstat"], ["netstat", "-ano"])
+        self.assertIn("dnsservers", commands["dns-servers"])
+
     def test_mac_commands_cover_what_dormshield_parses(self):
         labels = [label for label, _ in commands_for_system("Darwin")]
         for needed in ("lsof-tcp", "lsof-udp", "route-default",
@@ -100,6 +119,26 @@ class TestFixtureReplay(unittest.TestCase):
         self.assertEqual([lst.port for lst in udp], [5353])
         self.assertIn("gateway: 192.168.1.1", sections["route-default"])
         self.assertIn("nameserver[0] : 192.168.1.1", sections["scutil-dns"])
+
+    def test_sample_windows_fixture_replays_through_real_parsers(self):
+        # Synthetic recorded-style capture: proves the Windows flow is
+        # ready for a real volunteer, without claiming one has run it.
+        path = os.path.join(FIXTURES, "field_test_windows_sample.txt")
+        with open(path, encoding="utf-8") as fh:
+            sections = parse_field_test_sections(fh.read())
+        listeners = parse_netstat(sections["netstat"])
+        self.assertEqual(
+            [(lst.protocol, lst.port) for lst in listeners],
+            [("tcp", 135), ("tcp", 445), ("tcp", 445),
+             ("tcp", 11434), ("udp", 5353), ("udp", 5355)])
+        profiles = parse_windows_firewall_profiles(
+            sections["windows-firewall"])
+        self.assertEqual(profiles, {"Domain": "on", "Private": "on",
+                                    "Public": "off"})
+        self.assertIn("DNS Servers", sections["ipconfig"])
+        self.assertIn("192.168.1.1", sections["dns-servers"]
+                      + sections["nslookup"])
+        self.assertIn("<mac-address>", sections["ipconfig"])
 
     def test_every_field_test_fixture_replays_without_crashing(self):
         # Future real captures dropped into tests/fixtures/ are replayed

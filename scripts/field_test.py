@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
-"""One-command DormShield field test for Julian's MacBook.
+"""One-command DormShield field test for a real Mac or Windows machine.
 
 Run from the repo root:
 
-    python3 scripts/field_test.py
+    macOS:   python3 scripts/field_test.py
+    Windows: py -3 scripts\field_test.py   (in PowerShell or cmd;
+             'python scripts\field_test.py' also works)
 
-Writes dormshield-field-test.txt in the current directory: real lsof
-output, routing/DNS facts, and a full DormShield scan, with usernames,
-home path, hostname, and MAC addresses redacted. Paste the whole file
-back so the parsers can be patched against reality and the capture can
-become a regression fixture.
+Writes dormshield-field-test.txt in the current directory: the real
+OS output DormShield parses (lsof on macOS; netstat, firewall profile
+states, and DNS servers on Windows), routing/DNS facts, and a full
+DormShield scan, with usernames, home path, hostname, and MAC
+addresses redacted. Paste the whole file back so the parsers can be
+patched against reality and the capture can become a regression
+fixture. No administrator rights needed; every command is read-only.
 """
 
 import os
