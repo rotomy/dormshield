@@ -31,7 +31,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 PACKAGE_DIR = REPO_ROOT / "dormshield"
 DEFAULT_OUTPUT = REPO_ROOT / "dist" / "dormshield.pyz"
 # Fixed timestamps make rebuilds from the same source byte-identical.
-FIXED_MTIME = 315532800  # 1980-01-01, the earliest zip timestamp
+FIXED_MTIME = 315619200  # 1980-01-02 UTC; zip stores local time, so
+# 1980-01-01 UTC reads as 1979 in western timezones and zipfile rejects it
 ROOT_MAIN = '''"""Entry point for the single-file DormShield zipapp."""
 
 from dormshield.cli import main
