@@ -109,6 +109,14 @@ any port number from a finding: `python3 -m dormshield explain 5353`.
    resolver, with differing answers reported carefully (CDNs and network
    filtering can differ innocently; hijacking looks the same, so it is
    flagged as worth a look, never as an accusation).
+5. **Your computer's host firewall.** DormShield reads the operating
+   system's own state where it can: `socketfilterfw` on macOS,
+   `netsh advfirewall` profile states on Windows, and ufw/firewalld
+   evidence on Linux. On, partly on, off, and unknown are reported as
+   different things. Linux evidence is deliberately modest: inactive
+   ufw/firewalld does not prove nftables or a custom packet filter is
+   absent, and a config file saying "enabled" is not treated as proof
+   that the firewall is currently active.
 
 Findings are grouped **FIX / CHECK / OK / INFO**, each with an explanation
 and a concrete next step. Every report opens with a non-numeric posture
@@ -208,6 +216,14 @@ Confidence notes (what this scan could not verify):
   /proc/lsof/netstat is available does it fall back to probing common
   ports on `127.0.0.1`, which can miss network-facing services - the
   report says so when that happens.
+- **Firewall evidence has edges.** The macOS and Windows firewall
+  parsers are fixture-tested until the field-test capture comes back
+  from real hardware. Windows profile states do not tell DormShield
+  which profile the current network uses, so mixed profiles are a
+  CHECK, not a promise. On Linux, DormShield checks ufw/firewalld
+  evidence only; nftables, iptables, or a custom packet filter may
+  still be active when it reports "no active host firewall detected."
+  It also does not audit every firewall rule or allowed app.
 - **Program names are best-effort.** Without sudo, services owned by the
   system or another user may stay unidentified on Linux; Windows netstat
   shows a process id but no name. The report says which case you are in.

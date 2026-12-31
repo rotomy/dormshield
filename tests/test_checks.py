@@ -363,7 +363,7 @@ class TestFindings(unittest.TestCase):
         result = demo_scan()
         self.assertTrue(result.demo)
         self.assertEqual(summarize(result.findings),
-                         {"fix": 2, "check": 4, "ok": 2, "info": 4})
+                         {"fix": 2, "check": 4, "ok": 3, "info": 4})
 
 
 class TestConfigParsing(unittest.TestCase):
@@ -474,7 +474,7 @@ class TestDemoScenarios(unittest.TestCase):
         dorm = summarize(demo_scan("dorm").findings)
         iot = summarize(demo_scan("iot").findings)
         locked = summarize(demo_scan("locked").findings)
-        self.assertEqual(dorm, {"fix": 2, "check": 4, "ok": 2, "info": 4})
+        self.assertEqual(dorm, {"fix": 2, "check": 4, "ok": 3, "info": 4})
         self.assertGreater(iot["fix"], dorm["fix"])
         self.assertEqual(locked["fix"], 0)
         self.assertEqual(locked["check"], 0)

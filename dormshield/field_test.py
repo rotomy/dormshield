@@ -75,12 +75,17 @@ def commands_for_system(system):
             ("lsof-udp", ["lsof", "-nP", "-iUDP"]),
             ("route-default", ["route", "-n", "get", "default"]),
             ("scutil-dns", ["scutil", "--dns"]),
+            ("macos-firewall", [
+                "/usr/libexec/ApplicationFirewall/socketfilterfw",
+                "--getglobalstate"]),
             ("ifconfig", ["ifconfig"]),
         ]
     if system == "Windows":
         return [
             ("ver", ["cmd", "/c", "ver"]),
             ("netstat", ["netstat", "-ano"]),
+            ("windows-firewall", [
+                "netsh", "advfirewall", "show", "allprofiles", "state"]),
             ("ipconfig", ["ipconfig", "/all"]),
             ("route-print", ["route", "print"]),
         ]
@@ -88,6 +93,9 @@ def commands_for_system(system):
         ("uname", ["uname", "-a"]),
         ("ip-route", ["ip", "route"]),
         ("ip-addr", ["ip", "addr"]),
+        ("ufw-status", ["ufw", "status"]),
+        ("firewalld-state", ["firewall-cmd", "--state"]),
+        ("ufw-config", ["cat", "/etc/ufw/ufw.conf"]),
         ("resolv-conf", ["cat", "/etc/resolv.conf"]),
     ]
 

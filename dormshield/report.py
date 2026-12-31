@@ -98,6 +98,22 @@ def confidence_notes(result):
             "No DNS servers were found in the settings DormShield can "
             "read on this OS; on macOS/Windows the real list may live "
             "elsewhere.")
+    firewall = result.firewall
+    if firewall is not None:
+        if firewall.state == "unknown":
+            notes.append(
+                "Firewall state could not be verified from the "
+                "evidence available; unknown does not mean off.")
+        elif firewall.state == "off" \
+                and firewall.confidence == "best-effort":
+            notes.append(
+                "Firewall evidence is best-effort on Linux: ufw and "
+                "firewalld were checked, but nftables, iptables, or a "
+                "custom packet filter could still be active.")
+        elif firewall.state == "partial":
+            notes.append(
+                "Firewall profiles are mixed, and this scan does not "
+                "determine which profile the current network uses.")
     return notes
 
 
@@ -218,6 +234,13 @@ def result_to_dict(result):
             "dns_answers": net.dns_answers,
             "dns_public_answers": net.dns_public_answers,
             "dns_comparison": net.dns_comparison,
+        },
+        "firewall": None if result.firewall is None else {
+            "state": result.firewall.state,
+            "source": result.firewall.source,
+            "detail": result.firewall.detail,
+            "profiles": result.firewall.profiles,
+            "confidence": result.firewall.confidence,
         },
         "findings": [
             {

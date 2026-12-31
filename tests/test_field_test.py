@@ -11,7 +11,12 @@ import os
 import subprocess
 import unittest
 
-from dormshield.checks import parse_lsof, parse_netstat
+from dormshield.checks import (
+    parse_lsof,
+    parse_macos_firewall_state,
+    parse_netstat,
+    parse_windows_firewall_profiles,
+)
 from dormshield.field_test import (
     capture_command,
     collect_field_test,
@@ -51,7 +56,7 @@ class TestCapture(unittest.TestCase):
     def test_mac_commands_cover_what_dormshield_parses(self):
         labels = [label for label, _ in commands_for_system("Darwin")]
         for needed in ("lsof-tcp", "lsof-udp", "route-default",
-                       "scutil-dns"):
+                       "scutil-dns", "macos-firewall"):
             self.assertIn(needed, labels)
 
     def test_missing_command_and_timeout_are_sections_not_crashes(self):
@@ -109,6 +114,11 @@ class TestFixtureReplay(unittest.TestCase):
                     parse_lsof(sections[label])  # must not raise
             if "netstat" in sections:
                 parse_netstat(sections["netstat"])
+            if "macos-firewall" in sections:
+                parse_macos_firewall_state(sections["macos-firewall"])
+            if "windows-firewall" in sections:
+                parse_windows_firewall_profiles(
+                    sections["windows-firewall"])
 
 
 if __name__ == "__main__":

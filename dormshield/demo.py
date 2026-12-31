@@ -14,7 +14,13 @@ proves little:
           HTTPS-only router, well-known DNS - the "quiet" end state
 """
 
-from .checks import Listener, NetworkInfo, ScanResult, build_findings
+from .checks import (
+    FirewallInfo,
+    Listener,
+    NetworkInfo,
+    ScanResult,
+    build_findings,
+)
 
 DEMO_SCENARIOS = {
     "dorm": "a typical first-semester dorm laptop",
@@ -56,7 +62,13 @@ def _dorm():
         dns_public_answers=["93.184.216.34"],
         dns_comparison="agree",
     )
-    return listeners, network
+    firewall = FirewallInfo(
+        state="on", source="sample data",
+        detail="Sample scenario: the operating system reports the "
+               "host firewall is enabled.",
+        confidence="direct",
+    )
+    return listeners, network, firewall
 
 
 def _iot():
@@ -90,7 +102,14 @@ def _iot():
         dns_public_answers=["93.184.216.34"],
         dns_comparison="differ",
     )
-    return listeners, network
+    firewall = FirewallInfo(
+        state="off", source="sample data",
+        detail="Sample scenario: Windows reports every firewall "
+               "profile is off.",
+        profiles={"Domain": "off", "Private": "off", "Public": "off"},
+        confidence="direct",
+    )
+    return listeners, network, firewall
 
 
 def _locked():
@@ -116,7 +135,13 @@ def _locked():
         dns_public_answers=["93.184.216.34"],
         dns_comparison="agree",
     )
-    return listeners, network
+    firewall = FirewallInfo(
+        state="on", source="sample data",
+        detail="Sample scenario: the operating system reports the "
+               "host firewall is enabled.",
+        confidence="direct",
+    )
+    return listeners, network, firewall
 
 
 _BUILDERS = {"dorm": _dorm, "iot": _iot, "locked": _locked}
@@ -127,13 +152,14 @@ def demo_scan(scenario="dorm"):
     if scenario not in _BUILDERS:
         raise ValueError("unknown demo scenario: {!r} (choose from {})".format(
             scenario, ", ".join(sorted(_BUILDERS))))
-    listeners, network = _BUILDERS[scenario]()
+    listeners, network, firewall = _BUILDERS[scenario]()
     listeners.sort(key=lambda lst: (lst.port, lst.protocol))
     return ScanResult(
         listeners=listeners,
         network=network,
-        findings=build_findings(listeners, network),
+        findings=build_findings(listeners, network, firewall),
         demo=True,
         method="sample data (no real machine was checked)",
         scenario=scenario,
+        firewall=firewall,
     )

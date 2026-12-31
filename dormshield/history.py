@@ -291,6 +291,10 @@ _COLLECTIVE_ACTIONS = [
     ("dns:comparison",
      "DNS answers differ between resolvers for someone. Compare notes "
      "on who set that resolver; agree on a known one if nobody chose it."),
+    ("firewall:state",
+     "At least one computer has its host firewall off or only partly "
+     "on. Turning it on is a five-minute group fix before the next "
+     "shared-network session."),
 ]
 
 

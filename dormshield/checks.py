@@ -15,6 +15,7 @@ fictional facts through the exact same ``build_findings`` pipeline.
 import ipaddress
 import os
 import platform
+import re
 import shutil
 import socket
 import struct
@@ -75,6 +76,25 @@ class NetworkInfo:
     dns_comparison: str = None
 
 
+@dataclass
+class FirewallInfo:
+    """Best available evidence about this computer's host firewall.
+
+    ``state`` is "on", "off", "partial", or "unknown". ``confidence``
+    is "direct" when the operating system reported its own state,
+    "best-effort" when only some Linux firewall tools could be checked,
+    and "unknown" when DormShield could not verify anything. The
+    distinction matters: "no active firewall detected" on Linux is not
+    proof that nftables or a custom packet filter is absent.
+    """
+
+    state: str = "unknown"
+    source: str = ""
+    detail: str = ""
+    profiles: dict = field(default_factory=dict)
+    confidence: str = "unknown"
+
+
 @dataclass(frozen=True)
 class Finding:
     """One thing DormShield noticed, explained for a beginner."""
@@ -100,6 +120,7 @@ class ScanResult:
     method: str = ""  # how listeners were found, in plain words
     platform: str = ""  # OS the scan ran on ("Darwin", "Linux", ...)
     scenario: str = ""  # demo scenario name, when demo is True
+    firewall: FirewallInfo = None
 
 
 # --------------------------------------------------------------------------
@@ -512,6 +533,232 @@ def collect_listeners(proc_dir="/proc/net", system=None, runner=None,
 
 
 # --------------------------------------------------------------------------
+# Host firewall state: direct OS evidence where available, honest
+# "unknown" where it is not. These parsers are fixture-tested for
+# macOS/Windows; the field-test kit captures the real command output.
+# --------------------------------------------------------------------------
+
+MACOS_FIREWALL_COMMAND = [
+    "/usr/libexec/ApplicationFirewall/socketfilterfw", "--getglobalstate",
+]
+WINDOWS_FIREWALL_COMMAND = [
+    "netsh", "advfirewall", "show", "allprofiles", "state",
+]
+
+
+def parse_macos_firewall_state(text):
+    """Parse socketfilterfw --getglobalstate output into FirewallInfo."""
+    if not text:
+        return None
+    lowered = text.lower()
+    state_match = re.search(r"state\s*=\s*([012])", lowered)
+    numeric = state_match.group(1) if state_match else None
+    if numeric == "2" or "block all" in lowered:
+        return FirewallInfo(
+            state="on",
+            source="macOS socketfilterfw",
+            detail="macOS reports the firewall is set to block all "
+                   "non-essential incoming connections.",
+            confidence="direct",
+        )
+    if numeric == "1" or "firewall is enabled" in lowered:
+        return FirewallInfo(
+            state="on",
+            source="macOS socketfilterfw",
+            detail="macOS reports the application firewall is enabled. "
+                   "DormShield does not inspect every allowed app.",
+            confidence="direct",
+        )
+    if numeric == "0" or "firewall is disabled" in lowered:
+        return FirewallInfo(
+            state="off",
+            source="macOS socketfilterfw",
+            detail="macOS reports the application firewall is disabled.",
+            confidence="direct",
+        )
+    return None
+
+
+def parse_windows_firewall_profiles(text):
+    """Parse netsh advfirewall profile State lines into {profile: state}.
+
+    Only explicit ON/OFF values count. Localized or malformed output
+    yields fewer profiles, never an invented state.
+    """
+    profiles = {}
+    current = None
+    if not text:
+        return profiles
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        lowered = line.lower()
+        for profile in ("domain", "private", "public"):
+            if lowered.startswith(profile + " profile"):
+                current = profile.title()
+                break
+        if current and lowered.startswith("state"):
+            value = line.split(None, 1)[-1].strip().upper() \
+                if len(line.split(None, 1)) > 1 else ""
+            if value in ("ON", "OFF"):
+                profiles[current] = value.lower()
+    return profiles
+
+
+def _windows_firewall_info(text):
+    profiles = parse_windows_firewall_profiles(text)
+    if not profiles:
+        return None
+    states = set(profiles.values())
+    if states == {"on"}:
+        state = "on"
+    elif states == {"off"}:
+        state = "off"
+    else:
+        state = "partial"
+    return FirewallInfo(
+        state=state,
+        source="Windows netsh advfirewall",
+        detail="Windows reported these firewall profile states. "
+               "DormShield does not determine which profile this "
+               "network is using.",
+        profiles=profiles,
+        confidence="direct",
+    )
+
+
+def parse_ufw_status(text):
+    """Return "on"/"off" from `ufw status`, or None if unreadable."""
+    if not text:
+        return None
+    match = re.search(r"(?im)^\s*status:\s*(active|inactive)\b", text)
+    if not match:
+        return None
+    return "on" if match.group(1).lower() == "active" else "off"
+
+
+def parse_ufw_config(text):
+    """Return the ENABLED setting from /etc/ufw/ufw.conf, or None."""
+    if not text:
+        return None
+    match = re.search(
+        r"(?im)^\s*enabled\s*=\s*[\"']?(yes|no|true|false|1|0)[\"']?\s*$",
+        text)
+    if not match:
+        return None
+    return match.group(1).lower() in ("yes", "true", "1")
+
+
+def parse_firewalld_state(text):
+    """Return "on"/"off" from `firewall-cmd --state`, or None."""
+    if not text:
+        return None
+    lowered = " ".join(text.lower().split())
+    if "not running" in lowered:
+        return "off"
+    if re.search(r"\brunning\b", lowered):
+        return "on"
+    return None
+
+
+def _read_text_file(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            return fh.read()
+    except OSError:
+        return None
+
+
+def collect_firewall(system=None, runner=None, which=None, read_text=None):
+    """Collect host-firewall evidence without sudo. Never raises for
+    expected conditions; unreadable evidence becomes state "unknown".
+    """
+    system = system or platform.system()
+    runner = runner or _run_command
+    which = which or shutil.which
+    read_text = read_text or _read_text_file
+
+    if system == "Darwin":
+        info = parse_macos_firewall_state(
+            runner(MACOS_FIREWALL_COMMAND))
+        if info is not None:
+            return info
+        return FirewallInfo(
+            source="macOS socketfilterfw",
+            detail="DormShield could not read a recognisable firewall "
+                   "state from socketfilterfw on this Mac.",
+        )
+
+    if system == "Windows":
+        info = _windows_firewall_info(runner(WINDOWS_FIREWALL_COMMAND))
+        if info is not None:
+            return info
+        return FirewallInfo(
+            source="Windows netsh advfirewall",
+            detail="DormShield could not read recognisable Domain, "
+                   "Private, or Public profile states from netsh.",
+        )
+
+    if system == "Linux":
+        active = []
+        inactive = []
+        if which("firewall-cmd"):
+            state = parse_firewalld_state(
+                runner(["firewall-cmd", "--state"]))
+            if state == "on":
+                active.append("firewalld")
+            elif state == "off":
+                inactive.append("firewalld")
+        if which("ufw"):
+            state = parse_ufw_status(runner(["ufw", "status"]))
+            if state == "on":
+                active.append("ufw")
+            elif state == "off":
+                inactive.append("ufw")
+        configured = parse_ufw_config(read_text("/etc/ufw/ufw.conf"))
+        if active:
+            return FirewallInfo(
+                state="on",
+                source="Linux " + " and ".join(active),
+                detail="{} reports an active host firewall. DormShield "
+                       "does not inspect every rule or allowed "
+                       "program.".format(" and ".join(active)),
+                confidence="direct",
+            )
+        if inactive:
+            return FirewallInfo(
+                state="off",
+                source="Linux " + " and ".join(inactive),
+                detail="{} reports inactive. DormShield checked ufw "
+                       "and firewalld evidence only; nftables, "
+                       "iptables, or a custom packet filter could "
+                       "still be active, so this is not proof that "
+                       "no filtering exists.".format(
+                           " and ".join(inactive)),
+                confidence="best-effort",
+            )
+        if configured:
+            return FirewallInfo(
+                source="/etc/ufw/ufw.conf",
+                detail="ufw is configured as enabled, but DormShield "
+                       "could not verify that it is currently active "
+                       "without more access. Configuration alone is "
+                       "not treated as proof.",
+            )
+        return FirewallInfo(
+            source="Linux ufw/firewalld checks",
+            detail="DormShield found no readable ufw or firewalld "
+                   "evidence. A custom nftables or iptables setup "
+                   "could still be filtering traffic.",
+        )
+
+    return FirewallInfo(
+        source="{} firewall checks".format(system or "this system"),
+        detail="DormShield does not know how to read the host "
+               "firewall state on this operating system yet.",
+    )
+
+
+# --------------------------------------------------------------------------
 # Your own network basics: address, gateway, DNS.
 # --------------------------------------------------------------------------
 
@@ -834,6 +1081,80 @@ def _listener_finding(lst):
         key="listener:{}:{}".format(lst.protocol, lst.port))
 
 
+def _profile_sentence(profiles):
+    if not profiles:
+        return ""
+    parts = ["{} {}".format(name, profiles[name])
+             for name in ("Domain", "Private", "Public")
+             if name in profiles]
+    parts.extend("{} {}".format(name, state)
+                 for name, state in profiles.items()
+                 if name not in ("Domain", "Private", "Public"))
+    return " Profiles: {}.".format(", ".join(parts))
+
+
+def _firewall_finding(info):
+    """Turn firewall evidence into one finding, without over-claiming."""
+    if info is None:
+        return None
+    evidence = info.detail or "No firewall detail was available."
+    evidence += _profile_sentence(info.profiles)
+    if info.state == "on":
+        return Finding(
+            "ok",
+            "Your computer firewall is on",
+            evidence + " A firewall is a second line of defence: it can "
+            "refuse dorm-network connections even when a service binds "
+            "to all interfaces.",
+            "Keep it on. Review allowed apps occasionally, and still "
+            "fix exposed services - a firewall is not a substitute for "
+            "locking doors.",
+            key="firewall:state",
+        )
+    if info.state == "partial":
+        return Finding(
+            "check",
+            "Your computer firewall is only partly on",
+            evidence + " Because DormShield cannot tell which profile "
+            "this network uses, it cannot promise this connection is "
+            "protected.",
+            "Turn the firewall on for every profile, especially Public, "
+            "before trusting it on dorm Wi-Fi.",
+            key="firewall:state",
+        )
+    if info.state == "off" and info.confidence == "direct":
+        return Finding(
+            "fix",
+            "Your computer firewall is off",
+            evidence + " Without it, every service bound to all "
+            "interfaces is directly reachable from the dorm network, "
+            "with no second line of defence.",
+            "Turn the operating-system firewall on, set dorm Wi-Fi to "
+            "Public where that option exists, and review which apps "
+            "are allowed through.",
+            key="firewall:state",
+        )
+    if info.state == "off":
+        return Finding(
+            "check",
+            "No active host firewall was detected",
+            evidence + " If no other packet filter is running, services "
+            "bound to all interfaces have no second line of defence.",
+            "Check your operating system's firewall settings and turn "
+            "a host firewall on if none is active.",
+            key="firewall:state",
+        )
+    return Finding(
+        "info",
+        "DormShield could not determine your firewall state",
+        evidence + " Unknown does not mean off; it means this scan "
+        "could not verify the setting from the evidence available.",
+        "Check the firewall setting in your operating system's "
+        "security settings, especially before using shared Wi-Fi.",
+        key="firewall:state",
+    )
+
+
 def _network_findings(net):
     """Findings about your address, gateway, and DNS settings."""
     findings = []
@@ -1030,6 +1351,8 @@ def _dns_server_finding(server):
 def _network_finding_key(finding):
     """Stable identity for a network finding, from its title."""
     title = finding.title
+    if "firewall" in title.lower():
+        return "firewall:state"
     if title.startswith("No local network"):
         return "network:no-connection"
     if title.startswith("Your address on this network"):
@@ -1060,7 +1383,7 @@ def _network_finding_key(finding):
     return "finding:" + "-".join(title.lower().split()[:6])
 
 
-def build_findings(listeners, network):
+def build_findings(listeners, network, firewall=None):
     """Turn collected facts into findings. Used for real and demo scans."""
     findings = []
     if listeners:
@@ -1079,6 +1402,9 @@ def build_findings(listeners, network):
         if not finding.key:
             finding = replace(finding, key=_network_finding_key(finding))
         findings.append(finding)
+    firewall_finding = _firewall_finding(firewall)
+    if firewall_finding is not None:
+        findings.append(firewall_finding)
     return findings
 
 
@@ -1094,11 +1420,13 @@ def run_scan():
     """Collect real facts about this machine and build findings."""
     listeners, method = collect_listeners()
     network = collect_network()
+    firewall = collect_firewall()
     return ScanResult(
         listeners=listeners,
         network=network,
-        findings=build_findings(listeners, network),
+        findings=build_findings(listeners, network, firewall),
         demo=False,
         method=method,
         platform=platform.system(),
+        firewall=firewall,
     )
